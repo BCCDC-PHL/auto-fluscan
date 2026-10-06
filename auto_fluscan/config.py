@@ -27,6 +27,8 @@ REQUIRED_KEYS = (
     "analysis_work_dir",
     "summary_output_dir",
     "nextflow_path",
+    "conda_cache_dir",
+    "singularity_cache_base_dir",
     "fluscan_pipeline",
 )
 

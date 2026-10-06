@@ -18,7 +18,10 @@ def _config(tmp_path):
         "summary_output_dir": str(tmp_path / "fluscan_summary"),
         "delete_work_dir": True,
         "nextflow_path": "nextflow",
+        "conda_cache_dir": str(tmp_path / "conda"),
+        "singularity_cache_base_dir": str(tmp_path / "singularity"),
         "fluscan_pipeline": {"pipeline_name": "BCCDC-PHL/fluscan-nf", "pipeline_version": "v1.1.0",
+                             "nextflow_version": "24.10.6",
                              "pipeline_parameters": {"merge_flumut_mutations": None}},
     }
 
@@ -58,6 +61,10 @@ def test_samplesheet_and_status(tmp_path):
     assert command[command.index("--samplesheet_input") + 1] == run["samplesheet_path"]
     assert "--fasta_input" not in command and "--db" not in command
     assert command[-1] == "--merge_flumut_mutations"
+
+    env = analysis.prep_environment(config, run)
+    assert env["NXF_SINGULARITY_CACHEDIR"] == str(tmp_path / "singularity" / "BCCDC-PHL" / "fluscan-nf")
+    assert env["NXF_CONDA_CACHEDIR"] == config["conda_cache_dir"] and env["NXF_VER"] == "24.10.6"
 
     # Fake fluscan output: S1 produced both branches, the H1N1 isolate nothing.
     aggregate = os.path.join(run["output_dir"], "aggregate")

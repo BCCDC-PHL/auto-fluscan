@@ -14,6 +14,8 @@
     "analyze_runs_in_reverse_order": true,
     "delete_work_dir": true,
     "nextflow_path": "/path/to/nextflow",
+    "nextflow_config_path": "/path/to/nextflow/configs",
+    "singularity_cache_base_dir": "/path/to/singularity/cache",
     "conda_cache_dir": "/path/to/conda/cache",
     "pipeline_base_dir": "/path/to/pipeline/base/dir",
     "fluscan_pipeline": {

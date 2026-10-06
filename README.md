@@ -41,7 +41,10 @@ Copy `config-template.json` and edit the paths.
 | `summary_output_dir` | Collected fluscan tables and status CSV, per run |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
 | `nextflow_path` | Path to the `nextflow` executable |
-| `conda_cache_dir` | Passed to fluscan's conda profile as `--cache` |
+| `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
+| `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<pipeline_name>`, keeping images off `/tmp` |
+| `nextflow_config_path` | Optional: `fluscan-nf_nextflow.config` here is copied into the launch dir as `nextflow.config` |
+| `fluscan_pipeline.nextflow_version` | Exported as `NXF_VER` |
 | `pipeline_base_dir` | Optional: local `<base>/<name>/<version>` checkout. If omitted, the pipeline runs remotely with `-r <version>` |
 | `fluscan_pipeline.pipeline_parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations` |
 

@@ -2,14 +2,14 @@
 Analysis phase: build and run the ``nextflow run fluscan-nf`` command.
 
 The run's sample sheet carries a bundle per isolate (``DB`` column), so no
-``--db`` is passed. fluscan's only profile is ``conda``, which requires
-``--cache``; fluscan writes its own report/timeline/trace into ``--outdir`` via
-its ``nextflow.config``, so we do not pass ``-with-report`` etc.
+``--db`` is passed. fluscan writes its own report/timeline/trace into
+``--outdir`` via its ``nextflow.config``, so we do not pass ``-with-report`` etc.
 """
 
 import json
 import logging
 import os
+import shutil
 import subprocess
 import traceback
 
@@ -56,11 +56,6 @@ def build_pipeline_command(config, run):
         '-work-dir', run['work_dir'],
     ]
 
-    # fluscan's conda profile reads params.cache for conda.cacheDir.
-    conda_cache_dir = config.get('conda_cache_dir')
-    if profile == 'conda' and conda_cache_dir:
-        command += ['--cache', str(conda_cache_dir)]
-
     command += [
         '--samplesheet_input', run['samplesheet_path'],
         '--outdir', run['output_dir'],
@@ -75,21 +70,28 @@ def build_pipeline_command(config, run):
     return [str(part) for part in command]
 
 
-def prep_environment(config):
+def prep_environment(config, run):
     """
-    Build the subprocess environment, pinning the Nextflow version and conda
-    cache the same way auto-nfflu does.
+    Build the subprocess environment the same way auto-nfflu does: pin the
+    Nextflow version, point the conda and Singularity caches off /tmp, and copy
+    ``<nextflow_config_path>/fluscan-nf_nextflow.config`` into the launch dir
+    when it exists.
     """
+    fluscan_pipeline = config['fluscan_pipeline']
+    singularity_cache_dir = os.path.join(config['singularity_cache_base_dir'], fluscan_pipeline['pipeline_name'])
+    os.makedirs(singularity_cache_dir, exist_ok=True)
+
+    nextflow_config_path = config.get('nextflow_config_path')
+    if nextflow_config_path:
+        custom_config = os.path.join(nextflow_config_path, 'fluscan-nf_nextflow.config')
+        if os.path.exists(custom_config):
+            shutil.copy2(custom_config, os.path.join(run['work_dir'], 'nextflow.config'))
+            logging.debug(json.dumps({"event_type": "custom_nextflow_config_loaded", "nextflow_config_path": custom_config}))
+
     environment = os.environ.copy()
-
-    nextflow_version = config['fluscan_pipeline'].get('nextflow_version')
-    if nextflow_version:
-        environment['NXF_VER'] = str(nextflow_version)
-
-    conda_cache_dir = config.get('conda_cache_dir')
-    if conda_cache_dir:
-        environment['NXF_CONDA_CACHEDIR'] = str(conda_cache_dir)
-
+    environment['NXF_VER'] = str(fluscan_pipeline['nextflow_version'])
+    environment['NXF_SINGULARITY_CACHEDIR'] = singularity_cache_dir
+    environment['NXF_CONDA_CACHEDIR'] = str(config['conda_cache_dir'])
     return environment
 
 
@@ -116,7 +118,7 @@ def run_pipeline(config, run, dry_run=False):
     os.makedirs(os.path.dirname(run['nextflow_log_path']), exist_ok=True)
 
     try:
-        subprocess.run(command, capture_output=True, check=True, cwd=run['work_dir'], env=prep_environment(config))
+        subprocess.run(command, capture_output=True, check=True, cwd=run['work_dir'], env=prep_environment(config, run))
     except subprocess.CalledProcessError as e:
         stderr_tail = (e.stderr or b'').decode('utf-8', errors='replace')[-4000:]
         logging.error(json.dumps({
