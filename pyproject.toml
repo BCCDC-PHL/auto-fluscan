@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auto-fluscan"
+version = "v0.1.0"
+authors = [
+    {name = "John Palmer", email = "john.palmer@bccdc.ca"},
+]
+description = "Automated Influenza A mutation analysis using the fluscan-nf pipeline"
+urls = {Homepage = "https://github.com/BCCDC-PHL/auto-fluscan"}
+keywords = []
+dependencies = []
+
+[project.scripts]
+auto-fluscan = "auto_fluscan.__main__:main"
+
+[tool.setuptools]
+packages = ["auto_fluscan"]
+include-package-data = true
+zip-safe = false
+
+[tool.setuptools.package-data]
+auto_fluscan = ["*"]

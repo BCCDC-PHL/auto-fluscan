@@ -1,0 +1,87 @@
+import os
+
+from auto_fluscan import analysis, core, parsers, post_analysis, pre_analysis
+
+RUN_ID = "260220_TEST"
+
+
+def _config(tmp_path):
+    return {
+        "nfflu_summary_dir": str(tmp_path / "nfflu_summary"),
+        "subtype_db": {"H5N1": "/refs/gsgd", "H1N1": "/refs/wisconsin588"},
+        "run_id_regex": None,
+        "excluded_runs": [],
+        "min_seconds_since_modified": 0,
+        "analyze_runs_in_reverse_order": True,
+        "analysis_output_dir": str(tmp_path / "analysis"),
+        "analysis_work_dir": str(tmp_path / "work"),
+        "summary_output_dir": str(tmp_path / "fluscan_summary"),
+        "delete_work_dir": True,
+        "nextflow_path": "nextflow",
+        "conda_cache_dir": str(tmp_path / "conda"),
+        "singularity_cache_base_dir": str(tmp_path / "singularity"),
+        "fluscan_pipeline": {"pipeline_name": "BCCDC-PHL/fluscan-nf", "pipeline_version": "v1.1.0",
+                             "nextflow_version": "24.10.6",
+                             "pipeline_parameters": {"merge_flumut_mutations": None}},
+    }
+
+
+def _summary_folder(tmp_path):
+    """A collector summary folder: H5N1 and H1N1 with FASTAs, H3N2 unmapped, H5N1 missing its FASTA, untyped."""
+    run_dir = tmp_path / "nfflu_summary" / RUN_ID
+    run_dir.mkdir(parents=True)
+    rows = [("S1", "H5N1"), ("25-7015--WLH25-1607", "H1N1"), ("S3", "H3N2"), ("S4", "H5N1"), ("NEG", "")]
+    parsers.write_csv([{"FastQID": f, "CID": "", "subtype": s} for f, s in rows], str(run_dir / f"{RUN_ID}_run_summary.csv"))
+    for fastq_id in ("S1", "25-7015--WLH25-1607", "S3"):
+        target = tmp_path / f"{fastq_id}.consensus.fasta"
+        target.write_text(">x_HA\nACGT\n")
+        os.symlink(target, run_dir / f"{fastq_id}.consensus.fasta")
+    (tmp_path / "nfflu_summary" / "not_a_run").mkdir()
+
+
+def test_samplesheet_and_status(tmp_path):
+    config = _config(tmp_path)
+    _summary_folder(tmp_path)
+
+    runs = list(core.find_runs(config))
+    assert [r["run_id"] for r in runs] == [RUN_ID]
+    run = runs[0]
+
+    isolates = pre_analysis.write_samplesheet(config, run)
+    assert {i["FastQID"]: i["status"] for i in isolates} == {
+        "S1": "queued", "25-7015--WLH25-1607": "queued", "S3": "skipped_no_db",
+        "S4": "skipped_no_fasta", "NEG": "skipped_no_db",
+    }
+    sheet = parsers.read_csv(run["samplesheet_path"])
+    assert os.path.basename(run["samplesheet_path"]) == f"{RUN_ID}.csv"
+    assert [(r["ID"], r["DB"]) for r in sheet] == [("S1", "/refs/gsgd"), ("25-7015--WLH25-1607", "/refs/wisconsin588")]
+    assert all(os.path.exists(r["FASTA"]) for r in sheet)
+
+    command = analysis.build_pipeline_command(config, run)
+    assert command[command.index("--samplesheet_input") + 1] == run["samplesheet_path"]
+    assert "--fasta_input" not in command and "--db" not in command
+    assert command[-1] == "--merge_flumut_mutations"
+
+    env = analysis.prep_environment(config, run)
+    assert env["NXF_SINGULARITY_CACHEDIR"] == str(tmp_path / "singularity" / "BCCDC-PHL" / "fluscan-nf")
+    assert env["NXF_CONDA_CACHEDIR"] == config["conda_cache_dir"] and env["NXF_VER"] == "24.10.6"
+
+    # Fake fluscan output: S1 produced both branches, the H1N1 isolate nothing.
+    aggregate = os.path.join(run["output_dir"], "aggregate")
+    os.makedirs(aggregate)
+    parsers.write_csv([{"input_id": "S1", "sample_id": "S1", "db": "gsgd"},
+                       {"input_id": "25-7015--WLH25-1607", "sample_id": "WLH25-1607", "db": "wisconsin588"}],
+                      os.path.join(aggregate, "sample_ids.csv"))
+    for branch in ("paftools", "nextclade"):
+        os.makedirs(os.path.join(run["output_dir"], "S1", branch))
+        open(os.path.join(run["output_dir"], "S1", branch, f"S1__ref__H5N1__HA_{branch}_final.vcf"), "w").close()
+
+    post_analysis.collect_results(config, run, isolates)
+    status = parsers.read_csv(os.path.join(config["summary_output_dir"], RUN_ID, f"{RUN_ID}_fluscan_status.csv"))
+    assert {r["FastQID"]: (r["sample_id"], r["status"]) for r in status} == {
+        "S1": ("S1", "analysed"), "25-7015--WLH25-1607": ("WLH25-1607", "no_output"),
+        "S3": ("", "skipped_no_db"), "S4": ("", "skipped_no_fasta"), "NEG": ("", "skipped_no_db"),
+    }
+
+    core._write_completion_marker(config, run, isolates)
+    assert list(core.find_runs(config)) == []

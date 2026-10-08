@@ -1,2 +1,96 @@
 # auto-fluscan
-Python module for automating the analysis of influenza data through fluscan-nf
+
+Automation wrapper for the [BCCDC-PHL/fluscan-nf](https://github.com/BCCDC-PHL/fluscan-nf)
+influenza mutation-analysis pipeline, in its consensus-FASTA mode.
+
+`auto-fluscan` is a small daemon, modelled on
+[auto-nfflu](https://github.com/BCCDC-PHL/auto-nfflu). For each sequencing run it:
+
+1. Reads the run's summary folder written by auto-nfflu through
+   [nfflu-results-collector](https://github.com/BCCDC-PHL/nfflu-results-collector):
+   `<run_id>_run_summary.csv` plus one `<FastQID>.consensus.fasta` symlink per sample.
+2. Writes a fluscan-nf sample sheet (`ID,FASTA,DB`). Each isolate's final subtype call
+   (the run summary's `subtype` column) picks its reference bundle from `subtype_db`.
+3. Runs `nextflow run fluscan-nf --samplesheet_input <sheet>`.
+4. Copies fluscan's run-level tables into a summary folder and writes a per-isolate
+   status CSV.
+
+It uses the Python standard library only, and the same structured-JSON logging as
+auto-nfflu. It needs fluscan-nf v1.1.0 or later, which reads the `DB` column.
+
+## Usage
+
+```
+auto-fluscan --config config.json                  # daemon: scan every scan_interval_seconds
+auto-fluscan --config config.json --once           # one scan cycle, then exit (cron-friendly)
+auto-fluscan --config config.json --once --dry-run # log the planned sample sheets and commands, write nothing
+auto-fluscan --config config.json --log-level debug
+```
+
+Copy `config-template.json` and edit the paths.
+
+| Key | Purpose |
+|-----|---------|
+| `nfflu_summary_dir` | auto-nfflu's `summary_output_dir`: one `<run_id>/` folder per run |
+| `subtype_db` | Subtype (as the run summary spells it, e.g. `H5N1`) to fluscan reference bundle root. One bundle per subtype |
+| `run_id_regex` | Optional filter on run folder names |
+| `min_seconds_since_modified` | A run is processed only once its run summary and FASTA links are this old |
+| `excluded_runs_list` | Optional file of run IDs to skip, one per line |
+| `analysis_output_dir` | Per-run sample sheet, Nextflow log and fluscan `--outdir` |
+| `analysis_work_dir` | Nextflow work directories |
+| `summary_output_dir` | Collected fluscan tables and status CSV, per run |
+| `delete_work_dir` | Remove the Nextflow work directory after a run |
+| `nextflow_path` | Path to the `nextflow` executable |
+| `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
+| `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<pipeline_name>`, keeping images off `/tmp` |
+| `nextflow_config_path` | Optional: `fluscan-nf_nextflow.config` here is copied into the launch dir as `nextflow.config` |
+| `fluscan_pipeline.nextflow_version` | Exported as `NXF_VER` |
+| `pipeline_base_dir` | Optional: local `<base>/<name>/<version>` checkout. If omitted, the pipeline runs remotely with `-r <version>` |
+| `fluscan_pipeline.pipeline_parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations` |
+
+An isolate is left out of the sample sheet when its subtype has no entry in
+`subtype_db` (including an empty subtype) or when its consensus FASTA link is
+missing. It still gets a row in the status CSV. A run with nothing to analyse skips
+fluscan and is marked complete.
+
+## Directory conventions
+
+```
+<nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv                 # input
+<nfflu_summary_dir>/<run_id>/<FastQID>.consensus.fasta                # input (collector symlinks)
+<analysis_output_dir>/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA,DB; fluscan's run_name is <run_id>
+<analysis_output_dir>/<run_id>/fluscan-<minor>-output/                # fluscan --outdir
+<analysis_output_dir>/<run_id>/fluscan-<minor>-output/fluscan_analysis_complete.json   # gates re-processing
+<analysis_work_dir>/work-<run_id>_fluscan_<timestamp>/                # nextflow -work-dir
+<summary_output_dir>/<run_id>/                                        # collected outputs, below
+```
+
+The summary folder holds fluscan's `consensus_qc_summary.tsv`,
+`paftools_qc_summary.tsv`, `sample_ids.csv` and Nextflow report, plus
+`<run_id>_fluscan_status.csv`:
+
+| Column | Meaning |
+|--------|---------|
+| `run_id`, `FastQID`, `subtype` | From the run summary |
+| `sample_id` | fluscan's cleaned sample ID, from its `aggregate/sample_ids.csv`; names the per-sample output folder |
+| `db` | Bundle root the isolate ran against |
+| `status` | `analysed`, `no_output` (sent to fluscan, no VCF from one or both branches), `skipped_no_db` or `skipped_no_fasta` |
+| `paftools_vcfs`, `nextclade_vcfs` | Final VCFs per branch, out of 8 segments |
+
+## Package layout
+
+| Module | Role |
+|--------|------|
+| `__main__.py` | CLI and daemon scan loop |
+| `config.py` | JSON config loading and defaults |
+| `core.py` | `find_runs()` (discovery and gating), `analyze_run()` |
+| `pre_analysis.py` | Run summary to sample sheet |
+| `analysis.py` | Build and run the `nextflow run fluscan-nf` command |
+| `post_analysis.py` | Collect fluscan tables, write the status CSV |
+| `parsers.py` | CSV helpers |
+
+## Tests
+
+```
+PYTHONPATH=. python -m pytest tests
+```

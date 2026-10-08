@@ -1,0 +1,94 @@
+#!/usr/bin/env python
+
+import argparse
+import datetime
+import json
+import logging
+import os
+import sys
+import time
+
+import auto_fluscan.config
+import auto_fluscan.core as core
+
+DEFAULT_SCAN_INTERVAL_SECONDS = 3600.0
+
+
+def _configure_logging(log_level_name):
+    try:
+        log_level = getattr(logging, log_level_name.upper())
+    except AttributeError:
+        log_level = logging.INFO
+
+    logging.basicConfig(
+        format='{"timestamp": "%(asctime)s.%(msecs)03d", "level": "%(levelname)s", "module": "%(module)s", "function_name": "%(funcName)s", "line_num": %(lineno)d, "message": %(message)s}',
+        datefmt='%Y-%m-%dT%H:%M:%S',
+        encoding='utf-8',
+        level=log_level,
+    )
+
+
+def _load_config_or_none(config_path):
+    try:
+        return auto_fluscan.config.load_config(config_path)
+    except (json.decoder.JSONDecodeError, KeyError, FileNotFoundError) as e:
+        logging.error(json.dumps({
+            "event_type": "load_config_failed",
+            "config_file": os.path.abspath(config_path),
+            "error": str(e),
+        }))
+        return None
+
+
+def scan_once(config, dry_run=False):
+    """Run a single discovery + analysis cycle."""
+    for run in core.find_runs(config):
+        core.analyze_run(config, run, dry_run=dry_run)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Automation wrapper for the fluscan-nf pipeline.")
+    parser.add_argument('-c', '--config', required=True, help='Path to configuration JSON file')
+    parser.add_argument('--log-level', default='info', help='Logging level (debug, info, warning, error, critical). Default: info')
+    parser.add_argument('--once', action='store_true', help='Run a single scan cycle and exit (instead of looping)')
+    parser.add_argument('--dry-run', action='store_true', help='Log the planned sample sheet and nextflow command without writing anything or launching Nextflow')
+    args = parser.parse_args()
+
+    _configure_logging(args.log_level)
+    logging.debug(json.dumps({"event_type": "startup", "once": args.once, "dry_run": args.dry_run}))
+
+    # The first config load must succeed; later reloads fall back to the last good config.
+    config = _load_config_or_none(args.config)
+    if config is None:
+        sys.exit(1)
+
+    quit_when_safe = False
+    while True:
+        try:
+            reloaded = _load_config_or_none(args.config)
+            if reloaded is not None:
+                config = reloaded
+
+            scan_start = datetime.datetime.now()
+            logging.info(json.dumps({"event_type": "scan_started", "timestamp": scan_start.isoformat()}))
+
+            scan_once(config, dry_run=args.dry_run)
+
+            scan_duration_seconds = (datetime.datetime.now() - scan_start).total_seconds()
+            logging.info(json.dumps({"event_type": "scan_complete", "scan_duration_seconds": scan_duration_seconds}))
+
+            if args.once or quit_when_safe:
+                sys.exit(0)
+
+            try:
+                scan_interval = float(str(config.get('scan_interval_seconds', DEFAULT_SCAN_INTERVAL_SECONDS)))
+            except ValueError:
+                scan_interval = DEFAULT_SCAN_INTERVAL_SECONDS
+            time.sleep(scan_interval)
+        except KeyboardInterrupt:
+            logging.info(json.dumps({"event_type": "quit_when_safe_enabled"}))
+            quit_when_safe = True
+
+
+if __name__ == '__main__':
+    main()
