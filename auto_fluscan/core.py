@@ -57,19 +57,24 @@ def _completion_marker_path(config, run_id):
     return os.path.join(output_dir_for(config, run_id), COMPLETION_MARKER_FILENAME)
 
 
+def _newest_mtime(paths):
+    # lstat: a symlink's own mtime is when the collector wrote it.
+    return max(os.lstat(p).st_mtime for p in paths)
+
+
 def _is_quiescent(paths, min_seconds_since_modified):
     """True if the most recently modified path is older than the threshold."""
     if min_seconds_since_modified <= 0:
         return True
-    # lstat: a symlink's own mtime is when the collector wrote it.
-    newest_mtime = max(os.lstat(p).st_mtime for p in paths)
-    return datetime.datetime.now().timestamp() - newest_mtime >= min_seconds_since_modified
+    return datetime.datetime.now().timestamp() - _newest_mtime(paths) >= min_seconds_since_modified
 
 
 def find_runs(config):
     """
     Yield a run dict for each ``<nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv``
-    that passes the filters, is not already complete, and has stopped changing.
+    that passes the filters, has no fluscan output dir yet, and has stopped changing.
+    A failed or interrupted run keeps its output dir, so it waits for someone to
+    delete it instead of re-running every scan.
     """
     nfflu_summary_dir = config['nfflu_summary_dir']
     run_id_regex = config.get('run_id_regex')
@@ -91,12 +96,21 @@ def find_runs(config):
         if run_id in config['excluded_runs']:
             logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "excluded"}))
             continue
-        if os.path.exists(_completion_marker_path(config, run_id)):
-            logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "already_complete"}))
+
+        # The collector writes the run summary before the FASTA symlinks, so watch both.
+        watched = [run_summary_path] + glob.glob(os.path.join(entry.path, '*.consensus.fasta'))
+
+        output_dir = output_dir_for(config, run_id)
+        if os.path.exists(output_dir):
+            marker_path = _completion_marker_path(config, run_id)
+            if not os.path.exists(marker_path):
+                logging.warning(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "previous_analysis_incomplete", "output_dir": output_dir}))
+            elif _newest_mtime(watched) > os.path.getmtime(marker_path):
+                logging.warning(json.dumps({"event_type": "upstream_changed_since_analysis", "run_id": run_id, "marker_path": marker_path}))
+            else:
+                logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "already_complete"}))
             continue
 
-        # The collector writes the run summary before the FASTA symlinks, so wait for both.
-        watched = [run_summary_path] + glob.glob(os.path.join(entry.path, '*.consensus.fasta'))
         if not _is_quiescent(watched, config['min_seconds_since_modified']):
             logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "not_quiescent"}))
             continue
@@ -120,16 +134,39 @@ def _write_completion_marker(config, run, isolates):
             "analysed_count": sum(1 for i in isolates if i['status'] == 'queued'),
             "samplesheet_path": run['samplesheet_path'],
             "output_dir": run['output_dir'],
+            "work_dir": run['work_dir'],
+            "isolates": isolates,
         }, outfile, indent=2)
         outfile.write('\n')
     logging.debug(json.dumps({"event_type": "completion_marker_written", "marker_path": marker_path}))
 
 
+def collect_missing_results(config):
+    """
+    Write any missing summary output for every run the configured fluscan version
+    completed, so a collection that failed or was interrupted is filled in later.
+    """
+    marker_glob = os.path.join(output_dir_for(config, '*'), COMPLETION_MARKER_FILENAME)
+    for marker_path in sorted(glob.glob(marker_glob)):
+        run_id = os.path.basename(os.path.dirname(os.path.dirname(marker_path)))
+        if run_id in config['excluded_runs']:
+            continue
+        # One run's failure must not cost the others, nor end the scan loop.
+        try:
+            with open(marker_path, 'r') as f:
+                marker = json.load(f)
+            run = _attach_paths(config, {"run_id": run_id})
+            run['work_dir'] = marker['work_dir']
+            post_analysis.collect_results(config, run, marker['isolates'], only_missing=True)
+        except Exception:
+            logging.error(json.dumps({"event_type": "results_collection_failed", "run_id": run_id, "error": traceback.format_exc()}))
+
+
 def analyze_run(config, run, dry_run=False):
     """
-    Write the run's sample sheet, run fluscan-nf on it, then collect results.
-    A run with no isolate to analyse skips fluscan but is still marked complete,
-    so it is not rescanned every cycle.
+    Write the run's sample sheet, run fluscan-nf on it, mark the run complete,
+    then collect results. A run with nothing to analyse skips fluscan but is
+    still marked complete. ``collect_missing_results`` fills in collection later.
     """
     run_id = run['run_id']
     logging.info(json.dumps({"event_type": "run_analysis_started", "run_id": run_id, "dry_run": dry_run}))
@@ -141,12 +178,12 @@ def analyze_run(config, run, dry_run=False):
             logging.error(json.dumps({"event_type": "run_failed", "run_id": run_id, "reason": "analysis_failed"}))
             return
 
+    if not dry_run:
+        _write_completion_marker(config, run, isolates)
+
     try:
         post_analysis.collect_results(config, run, isolates, dry_run=dry_run)
     except Exception:
         logging.error(json.dumps({"event_type": "post_analysis_failed", "run_id": run_id, "error": traceback.format_exc()}))
-
-    if not dry_run:
-        _write_completion_marker(config, run, isolates)
 
     logging.info(json.dumps({"event_type": "run_analysis_complete", "run_id": run_id, "dry_run": dry_run}))
