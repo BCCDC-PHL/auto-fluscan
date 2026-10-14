@@ -70,6 +70,12 @@ whose run summary or FASTA links have changed since is logged as
 `upstream_changed_since_analysis` and is not re-run; delete the output directory
 to re-run it.
 
+A scan stops at the first failed fluscan run, so a broken setup (a wrong
+`nextflow_path`, a conda environment that will not build) fails one run per scan
+instead of every pending run. A run that fails before fluscan starts, such as one
+with an unreadable run summary, has no output directory yet: it is logged as
+`run_failed` and tried again next scan.
+
 ## Directory conventions
 
 ```

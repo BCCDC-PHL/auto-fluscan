@@ -1,6 +1,8 @@
 import os
+import shutil
 
 from auto_fluscan import analysis, core, parsers, post_analysis, pre_analysis
+from auto_fluscan.__main__ import scan_once
 
 RUN_ID = "260220_TEST"
 
@@ -148,3 +150,26 @@ def test_upstream_change_after_analysis_is_flagged(tmp_path, monkeypatch, caplog
 
     assert list(core.find_runs(config)) == []
     assert "upstream_changed_since_analysis" in caplog.text
+
+
+def test_bad_run_summary_does_not_stop_the_scan(tmp_path, caplog):
+    config = _config(tmp_path)
+    _summary_folder(tmp_path)
+    parsers.write_csv([{"FastQID": "S1"}], str(tmp_path / "nfflu_summary" / RUN_ID / f"{RUN_ID}_run_summary.csv"))
+
+    scan_once(config)
+    assert "run_failed" in caplog.text
+    assert not os.path.exists(core.output_dir_for(config, RUN_ID))
+
+
+def test_scan_stops_at_first_failed_run(tmp_path):
+    config = _config(tmp_path)
+    config["nextflow_path"] = shutil.which("false")
+    _summary_folder(tmp_path)
+    newer = tmp_path / "nfflu_summary" / "260221_TEST"
+    shutil.copytree(tmp_path / "nfflu_summary" / RUN_ID, newer)
+    (newer / f"{RUN_ID}_run_summary.csv").rename(newer / "260221_TEST_run_summary.csv")
+
+    scan_once(config)
+    assert os.path.exists(core.output_dir_for(config, "260221_TEST"))
+    assert not os.path.exists(core.output_dir_for(config, RUN_ID))
