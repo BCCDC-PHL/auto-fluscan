@@ -4,7 +4,9 @@ Automation wrapper for the [BCCDC-PHL/fluscan-nf](https://github.com/BCCDC-PHL/f
 influenza mutation-analysis pipeline, in its consensus-FASTA mode.
 
 `auto-fluscan` is a small daemon, modelled on
-[auto-nfflu](https://github.com/BCCDC-PHL/auto-nfflu). For each sequencing run it:
+[auto-nfflu](https://github.com/BCCDC-PHL/auto-nfflu). Each scan works through
+a list of workflows, each pairing one summary folder with its own output
+directory. For each sequencing run in a workflow it:
 
 1. Reads the run's summary folder written by auto-nfflu through
    [nfflu-results-collector](https://github.com/BCCDC-PHL/nfflu-results-collector):
@@ -31,14 +33,15 @@ Copy `config-template.json` and edit the paths.
 
 | Key | Purpose |
 |-----|---------|
-| `nfflu_summary_dir` | auto-nfflu's `summary_output_dir`: one `<run_id>/` folder per run |
+| `workflows` | List of workflows to scan, in order. Each has the three keys below |
+| `workflows[].name` | Unique name, used in log events |
+| `workflows[].nfflu_summary_dir` | An auto-nfflu `summary_output_dir`: one `<run_id>/` folder per run |
+| `workflows[].output_dir` | Unique per workflow: sample sheets, Nextflow logs and fluscan output under `analysis/`, collected tables and status CSV under `summary/` |
 | `subtype_db` | Subtype (as the run summary spells it, e.g. `H5N1`) to fluscan reference bundle root. One bundle per subtype |
 | `run_id_regex` | Optional filter on run folder names |
-| `min_seconds_since_modified` | A run is processed only once its run summary and FASTA links are this old |
+| `min_seconds_since_modified` | A run is processed only once its run summary and FASTA links are this old. Default 60 |
 | `excluded_runs_list` | Optional file of run IDs to skip, one per line |
-| `analysis_output_dir` | Per-run sample sheet, Nextflow log and fluscan `--outdir` |
 | `analysis_work_dir` | Nextflow work directories |
-| `summary_output_dir` | Collected fluscan tables and status CSV, per run |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
@@ -48,6 +51,9 @@ Copy `config-template.json` and edit the paths.
 | `pipeline_base_dir` | Optional: local `<base>/<name>/<version>` checkout. If omitted, the pipeline runs remotely with `-r <version>` |
 | `fluscan_pipeline.pipeline_parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations` |
 
+Any other top-level key set inside a workflow, such as `subtype_db`, overrides it
+for that workflow.
+
 An isolate is left out of the sample sheet when its subtype has no entry in
 `subtype_db` (including an empty subtype) or when its consensus FASTA link is
 missing. It still gets a row in the status CSV. A run with nothing to analyse skips
@@ -56,8 +62,8 @@ fluscan and is marked complete.
 ### Completed and failed runs
 
 `fluscan_analysis_complete.json` is written once fluscan-nf succeeds, before
-results are collected. Each scan opens with a collection pass over every run the
-configured fluscan version completed: it writes any summary output that is
+results are collected. Each scan opens with a collection pass, across every
+workflow, over every run the configured fluscan version completed: it writes any summary output that is
 missing (a copy that failed, an interrupted collection) and leaves existing files
 alone. Delete a file from the summary folder to have it rewritten. The work
 directory is removed only once the status CSV exists.
@@ -65,27 +71,29 @@ directory is removed only once the status CSV exists.
 A run is started only when its fluscan output directory does not exist. A failed
 or interrupted run keeps that directory and its work directory, is logged as
 `previous_analysis_incomplete` on every scan, and is not retried. To retry it,
-delete `<analysis_output_dir>/<run_id>/fluscan-<minor>-output/`. A completed run
+delete `<output_dir>/analysis/<run_id>/fluscan-<minor>-output/`. A completed run
 whose run summary or FASTA links have changed since is logged as
 `upstream_changed_since_analysis` and is not re-run; delete the output directory
 to re-run it.
 
-A scan stops at the first failed fluscan run, so a broken setup (a wrong
-`nextflow_path`, a conda environment that will not build) fails one run per scan
-instead of every pending run. A run that fails before fluscan starts, such as one
+A scan stops at the first failed fluscan run, skipping any workflows after it,
+so a broken setup (a wrong `nextflow_path`, a conda environment that will not
+build) fails one run per scan instead of every pending run. A run that fails before fluscan starts, such as one
 with an unreadable run summary, has no output directory yet: it is logged as
 `run_failed` and tried again next scan.
 
 ## Directory conventions
 
+Per workflow:
+
 ```
 <nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv                 # input
 <nfflu_summary_dir>/<run_id>/<FastQID>.consensus.fasta                # input (collector symlinks)
-<analysis_output_dir>/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA,DB; fluscan's run_name is <run_id>
-<analysis_output_dir>/<run_id>/fluscan-<minor>-output/                # fluscan --outdir
-<analysis_output_dir>/<run_id>/fluscan-<minor>-output/fluscan_analysis_complete.json   # fluscan-nf finished; enables the collection pass
-<analysis_work_dir>/work-<run_id>_fluscan_<timestamp>/                # nextflow -work-dir
-<summary_output_dir>/<run_id>/                                        # collected outputs, below
+<output_dir>/analysis/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA,DB; fluscan's run_name is <run_id>
+<output_dir>/analysis/<run_id>/fluscan-<minor>-output/                # fluscan --outdir
+<output_dir>/analysis/<run_id>/fluscan-<minor>-output/fluscan_analysis_complete.json   # fluscan-nf finished; enables the collection pass
+<analysis_work_dir>/work-<run_id>_fluscan_<timestamp>/                # nextflow -work-dir, shared by all workflows
+<output_dir>/summary/<run_id>/                                        # collected outputs, below
 ```
 
 The summary folder holds fluscan's `consensus_qc_summary.tsv`,
@@ -104,7 +112,7 @@ The summary folder holds fluscan's `consensus_qc_summary.tsv`,
 
 | Module | Role |
 |--------|------|
-| `__main__.py` | CLI and daemon scan loop |
+| `__main__.py` | CLI and daemon scan loop over workflows |
 | `config.py` | JSON config loading and defaults |
 | `core.py` | `find_runs()` (discovery and gating), `analyze_run()` |
 | `pre_analysis.py` | Run summary to sample sheet |

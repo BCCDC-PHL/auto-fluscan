@@ -32,7 +32,7 @@ def _configure_logging(log_level_name):
 def _load_config_or_none(config_path):
     try:
         return auto_fluscan.config.load_config(config_path)
-    except (json.decoder.JSONDecodeError, KeyError, FileNotFoundError) as e:
+    except (ValueError, KeyError, FileNotFoundError) as e:
         logging.error(json.dumps({
             "event_type": "load_config_failed",
             "config_file": os.path.abspath(config_path),
@@ -42,16 +42,23 @@ def _load_config_or_none(config_path):
 
 
 def scan_once(config, dry_run=False):
-    """Run a single discovery + analysis cycle, stopping at the first failed fluscan run."""
+    """Run one discovery + analysis cycle over every workflow, stopping at the first failed fluscan run."""
+    workflows = [{**config, **workflow,
+                  "analysis_output_dir": os.path.join(workflow['output_dir'], 'analysis'),
+                  "summary_output_dir": os.path.join(workflow['output_dir'], 'summary')}
+                 for workflow in config['workflows']]
     if not dry_run:
-        core.collect_missing_results(config)
-    for run in core.find_runs(config):
-        try:
-            # A failed run keeps its output dir, so stopping here stops a broken setup from claiming every pending run.
-            if not core.analyze_run(config, run, dry_run=dry_run):
-                break
-        except Exception:
-            logging.error(json.dumps({"event_type": "run_failed", "run_id": run['run_id'], "error": traceback.format_exc()}))
+        for workflow in workflows:
+            core.collect_missing_results(workflow)
+    for workflow in workflows:
+        logging.info(json.dumps({"event_type": "workflow_scan_started", "workflow": workflow['name'], "nfflu_summary_dir": workflow['nfflu_summary_dir']}))
+        for run in core.find_runs(workflow):
+            try:
+                # A failed run keeps its output dir, so stopping here stops a broken setup from claiming every pending run.
+                if not core.analyze_run(workflow, run, dry_run=dry_run):
+                    return
+            except Exception:
+                logging.error(json.dumps({"event_type": "run_failed", "workflow": workflow['name'], "run_id": run['run_id'], "error": traceback.format_exc()}))
 
 
 def main():

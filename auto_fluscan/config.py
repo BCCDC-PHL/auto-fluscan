@@ -13,7 +13,7 @@ import os
 # Defaults applied for any key the user omits from the config file.
 DEFAULTS = {
     "run_id_regex": None,                    # optional filter on run directory names
-    "min_seconds_since_modified": 300,       # quiescence guard against a summary still being written
+    "min_seconds_since_modified": 60,        # quiescence guard against a summary still being written
     "scan_interval_seconds": 3600,
     "analyze_runs_in_reverse_order": True,
     "delete_work_dir": True,
@@ -21,16 +21,15 @@ DEFAULTS = {
 
 # Keys with no safe default; their absence is a hard error caught at load time.
 REQUIRED_KEYS = (
-    "nfflu_summary_dir",
+    "workflows",
     "subtype_db",
-    "analysis_output_dir",
     "analysis_work_dir",
-    "summary_output_dir",
     "nextflow_path",
     "conda_cache_dir",
     "singularity_cache_base_dir",
     "fluscan_pipeline",
 )
+REQUIRED_WORKFLOW_KEYS = ("name", "nfflu_summary_dir", "output_dir")
 
 
 def load_config(config_path: str) -> dict:
@@ -38,7 +37,8 @@ def load_config(config_path: str) -> dict:
     Load the JSON config from ``config_path``, apply defaults, validate required
     keys, and expand the excluded-runs list.
 
-    :raises KeyError: if a required top-level key is missing.
+    :raises KeyError: if a required top-level or workflow key is missing.
+    :raises ValueError: if two workflows share a name or output_dir.
     """
     with open(config_path, 'r') as f:
         config = json.load(f)
@@ -47,6 +47,8 @@ def load_config(config_path: str) -> dict:
         config.setdefault(key, value)
 
     missing = [key for key in REQUIRED_KEYS if key not in config]
+    missing += [f"workflows[{i}].{key}" for i, workflow in enumerate(config.get('workflows', []))
+                for key in REQUIRED_WORKFLOW_KEYS if key not in workflow]
     if missing:
         logging.error(json.dumps({
             "event_type": "config_missing_required_keys",
@@ -54,6 +56,11 @@ def load_config(config_path: str) -> dict:
             "missing_keys": missing,
         }))
         raise KeyError(f"Config is missing required keys: {missing}")
+
+    for key in ('name', 'output_dir'):
+        values = [workflow[key] for workflow in config['workflows']]
+        if len(set(values)) != len(values):
+            raise ValueError(f"Workflow {key} values must be unique: {values}")
 
     config['excluded_runs'] = []
     excluded_runs_list = config.get('excluded_runs_list')
