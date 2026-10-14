@@ -7,6 +7,7 @@ import logging
 import os
 import sys
 import time
+import traceback
 
 import auto_fluscan.config
 import auto_fluscan.core as core
@@ -41,11 +42,16 @@ def _load_config_or_none(config_path):
 
 
 def scan_once(config, dry_run=False):
-    """Run a single discovery + analysis cycle."""
+    """Run a single discovery + analysis cycle, stopping at the first failed fluscan run."""
     if not dry_run:
         core.collect_missing_results(config)
     for run in core.find_runs(config):
-        core.analyze_run(config, run, dry_run=dry_run)
+        try:
+            # A failed run keeps its output dir, so stopping here stops a broken setup from claiming every pending run.
+            if not core.analyze_run(config, run, dry_run=dry_run):
+                break
+        except Exception:
+            logging.error(json.dumps({"event_type": "run_failed", "run_id": run['run_id'], "error": traceback.format_exc()}))
 
 
 def main():

@@ -167,6 +167,7 @@ def analyze_run(config, run, dry_run=False):
     Write the run's sample sheet, run fluscan-nf on it, mark the run complete,
     then collect results. A run with nothing to analyse skips fluscan but is
     still marked complete. ``collect_missing_results`` fills in collection later.
+    Returns False if fluscan-nf failed.
     """
     run_id = run['run_id']
     logging.info(json.dumps({"event_type": "run_analysis_started", "run_id": run_id, "dry_run": dry_run}))
@@ -176,7 +177,7 @@ def analyze_run(config, run, dry_run=False):
     if any(i['status'] == 'queued' for i in isolates):
         if not analysis.run_pipeline(config, run, dry_run=dry_run):
             logging.error(json.dumps({"event_type": "run_failed", "run_id": run_id, "reason": "analysis_failed"}))
-            return
+            return False
 
     if not dry_run:
         _write_completion_marker(config, run, isolates)
@@ -187,3 +188,4 @@ def analyze_run(config, run, dry_run=False):
         logging.error(json.dumps({"event_type": "post_analysis_failed", "run_id": run_id, "error": traceback.format_exc()}))
 
     logging.info(json.dumps({"event_type": "run_analysis_complete", "run_id": run_id, "dry_run": dry_run}))
+    return True
