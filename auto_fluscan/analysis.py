@@ -116,6 +116,8 @@ def run_pipeline(config, run, dry_run=False):
 
     os.makedirs(run['work_dir'], exist_ok=True)
     os.makedirs(os.path.dirname(run['nextflow_log_path']), exist_ok=True)
+    # find_runs skips a run with an output dir, so a failure here is not retried automatically.
+    os.makedirs(run['output_dir'], exist_ok=True)
 
     try:
         subprocess.run(command, capture_output=True, check=True, cwd=run['work_dir'], env=prep_environment(config, run))

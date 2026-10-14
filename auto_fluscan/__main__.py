@@ -42,6 +42,8 @@ def _load_config_or_none(config_path):
 
 def scan_once(config, dry_run=False):
     """Run a single discovery + analysis cycle."""
+    if not dry_run:
+        core.collect_missing_results(config)
     for run in core.find_runs(config):
         core.analyze_run(config, run, dry_run=dry_run)
 
@@ -62,7 +64,6 @@ def main():
     if config is None:
         sys.exit(1)
 
-    quit_when_safe = False
     while True:
         try:
             reloaded = _load_config_or_none(args.config)
@@ -77,7 +78,7 @@ def main():
             scan_duration_seconds = (datetime.datetime.now() - scan_start).total_seconds()
             logging.info(json.dumps({"event_type": "scan_complete", "scan_duration_seconds": scan_duration_seconds}))
 
-            if args.once or quit_when_safe:
+            if args.once:
                 sys.exit(0)
 
             try:
@@ -86,8 +87,9 @@ def main():
                 scan_interval = DEFAULT_SCAN_INTERVAL_SECONDS
             time.sleep(scan_interval)
         except KeyboardInterrupt:
-            logging.info(json.dumps({"event_type": "quit_when_safe_enabled"}))
-            quit_when_safe = True
+            # The interrupt already stopped any run in progress; collect_missing_results finishes an interrupted collection.
+            logging.info(json.dumps({"event_type": "interrupted"}))
+            sys.exit(0)
 
 
 if __name__ == '__main__':

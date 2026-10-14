@@ -85,3 +85,66 @@ def test_samplesheet_and_status(tmp_path):
 
     core._write_completion_marker(config, run, isolates)
     assert list(core.find_runs(config)) == []
+
+
+def _completed_run(tmp_path, monkeypatch):
+    """A run whose fluscan-nf succeeded but whose status CSV write raised."""
+    config = _config(tmp_path)
+    _summary_folder(tmp_path)
+    run = next(core.find_runs(config))
+
+    def fake_pipeline(config, run, dry_run=False):
+        os.makedirs(os.path.join(run["output_dir"], "aggregate"))
+        parsers.write_csv([{"input_id": "S1", "sample_id": "S1", "db": "gsgd"}],
+                          os.path.join(run["output_dir"], "aggregate", "sample_ids.csv"))
+        return True
+
+    def broken_status_csv(*args):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(analysis, "run_pipeline", fake_pipeline)
+    monkeypatch.setattr(post_analysis, "_write_status_csv", broken_status_csv)
+    os.makedirs(run["work_dir"])
+    core.analyze_run(config, run)
+    monkeypatch.undo()
+    return config, run
+
+
+def test_failed_collection_is_filled_in_later(tmp_path, monkeypatch):
+    config, run = _completed_run(tmp_path, monkeypatch)
+    summary_dir = os.path.join(config["summary_output_dir"], RUN_ID)
+    status_csv = os.path.join(summary_dir, f"{RUN_ID}_fluscan_status.csv")
+
+    assert os.path.exists(os.path.join(run["output_dir"], core.COMPLETION_MARKER_FILENAME))
+    assert not os.path.exists(status_csv)
+    assert os.path.isdir(run["work_dir"])
+    assert list(core.find_runs(config)) == []
+
+    core.collect_missing_results(config)
+    assert {r["FastQID"]: r["status"] for r in parsers.read_csv(status_csv)}["S1"] == "no_output"
+    assert not os.path.isdir(run["work_dir"])
+
+    # Outputs already on disk are left alone.
+    with open(os.path.join(summary_dir, "sample_ids.csv"), "w") as f:
+        f.write("kept\n")
+    os.remove(status_csv)
+    core.collect_missing_results(config)
+    assert open(os.path.join(summary_dir, "sample_ids.csv")).read() == "kept\n"
+    assert os.path.exists(status_csv)
+
+
+def test_failed_run_is_not_retried(tmp_path, caplog):
+    config = _config(tmp_path)
+    _summary_folder(tmp_path)
+    os.makedirs(core.output_dir_for(config, RUN_ID))
+
+    assert list(core.find_runs(config)) == []
+    assert "previous_analysis_incomplete" in caplog.text
+
+
+def test_upstream_change_after_analysis_is_flagged(tmp_path, monkeypatch, caplog):
+    config, run = _completed_run(tmp_path, monkeypatch)
+    os.utime(os.path.join(run["output_dir"], core.COMPLETION_MARKER_FILENAME), (0, 0))
+
+    assert list(core.find_runs(config)) == []
+    assert "upstream_changed_since_analysis" in caplog.text

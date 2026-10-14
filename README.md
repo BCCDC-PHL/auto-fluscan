@@ -53,6 +53,23 @@ An isolate is left out of the sample sheet when its subtype has no entry in
 missing. It still gets a row in the status CSV. A run with nothing to analyse skips
 fluscan and is marked complete.
 
+### Completed and failed runs
+
+`fluscan_analysis_complete.json` is written once fluscan-nf succeeds, before
+results are collected. Each scan opens with a collection pass over every run the
+configured fluscan version completed: it writes any summary output that is
+missing (a copy that failed, an interrupted collection) and leaves existing files
+alone. Delete a file from the summary folder to have it rewritten. The work
+directory is removed only once the status CSV exists.
+
+A run is started only when its fluscan output directory does not exist. A failed
+or interrupted run keeps that directory and its work directory, is logged as
+`previous_analysis_incomplete` on every scan, and is not retried. To retry it,
+delete `<analysis_output_dir>/<run_id>/fluscan-<minor>-output/`. A completed run
+whose run summary or FASTA links have changed since is logged as
+`upstream_changed_since_analysis` and is not re-run; delete the output directory
+to re-run it.
+
 ## Directory conventions
 
 ```
@@ -60,7 +77,7 @@ fluscan and is marked complete.
 <nfflu_summary_dir>/<run_id>/<FastQID>.consensus.fasta                # input (collector symlinks)
 <analysis_output_dir>/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA,DB; fluscan's run_name is <run_id>
 <analysis_output_dir>/<run_id>/fluscan-<minor>-output/                # fluscan --outdir
-<analysis_output_dir>/<run_id>/fluscan-<minor>-output/fluscan_analysis_complete.json   # gates re-processing
+<analysis_output_dir>/<run_id>/fluscan-<minor>-output/fluscan_analysis_complete.json   # fluscan-nf finished; enables the collection pass
 <analysis_work_dir>/work-<run_id>_fluscan_<timestamp>/                # nextflow -work-dir
 <summary_output_dir>/<run_id>/                                        # collected outputs, below
 ```
