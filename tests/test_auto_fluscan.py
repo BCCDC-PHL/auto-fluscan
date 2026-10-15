@@ -8,16 +8,20 @@ RUN_ID = "260220_TEST"
 
 
 def _config(tmp_path):
+    """A config with one workflow, carrying that workflow's resolved keys so core functions can take it directly."""
     return {
+        "workflows": [{"name": "test", "nfflu_summary_dir": str(tmp_path / "nfflu_summary"), "output_dir": str(tmp_path / "out")}],
+        "name": "test",
         "nfflu_summary_dir": str(tmp_path / "nfflu_summary"),
+        "output_dir": str(tmp_path / "out"),
+        "analysis_output_dir": str(tmp_path / "out" / "analysis"),
+        "summary_output_dir": str(tmp_path / "out" / "summary"),
         "subtype_db": {"H5N1": "/refs/gsgd", "H1N1": "/refs/wisconsin588"},
         "run_id_regex": None,
         "excluded_runs": [],
         "min_seconds_since_modified": 0,
         "analyze_runs_in_reverse_order": True,
-        "analysis_output_dir": str(tmp_path / "analysis"),
         "analysis_work_dir": str(tmp_path / "work"),
-        "summary_output_dir": str(tmp_path / "fluscan_summary"),
         "delete_work_dir": True,
         "nextflow_path": "nextflow",
         "conda_cache_dir": str(tmp_path / "conda"),
@@ -28,9 +32,9 @@ def _config(tmp_path):
     }
 
 
-def _summary_folder(tmp_path):
+def _summary_folder(tmp_path, summary_dir_name="nfflu_summary"):
     """A collector summary folder: H5N1 and H1N1 with FASTAs, H3N2 unmapped, H5N1 missing its FASTA, untyped."""
-    run_dir = tmp_path / "nfflu_summary" / RUN_ID
+    run_dir = tmp_path / summary_dir_name / RUN_ID
     run_dir.mkdir(parents=True)
     rows = [("S1", "H5N1"), ("25-7015--WLH25-1607", "H1N1"), ("S3", "H3N2"), ("S4", "H5N1"), ("NEG", "")]
     parsers.write_csv([{"FastQID": f, "CID": "", "subtype": s} for f, s in rows], str(run_dir / f"{RUN_ID}_run_summary.csv"))
@@ -38,7 +42,7 @@ def _summary_folder(tmp_path):
         target = tmp_path / f"{fastq_id}.consensus.fasta"
         target.write_text(">x_HA\nACGT\n")
         os.symlink(target, run_dir / f"{fastq_id}.consensus.fasta")
-    (tmp_path / "nfflu_summary" / "not_a_run").mkdir()
+    (tmp_path / summary_dir_name / "not_a_run").mkdir()
 
 
 def test_samplesheet_and_status(tmp_path):
@@ -173,3 +177,19 @@ def test_scan_stops_at_first_failed_run(tmp_path):
     scan_once(config)
     assert os.path.exists(core.output_dir_for(config, "260221_TEST"))
     assert not os.path.exists(core.output_dir_for(config, RUN_ID))
+
+
+def test_scan_covers_every_workflow(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    config["workflows"].append({"name": "nanopore", "nfflu_summary_dir": str(tmp_path / "nanopore_summary"), "output_dir": str(tmp_path / "nanopore_out")})
+    _summary_folder(tmp_path)
+    _summary_folder(tmp_path, "nanopore_summary")
+    monkeypatch.setattr(analysis, "run_pipeline", lambda config, run, dry_run=False: True)
+
+    scan_once(config)
+    for workflow in config["workflows"]:
+        analysis_dir = os.path.join(workflow["output_dir"], "analysis", RUN_ID)
+        assert os.path.exists(os.path.join(analysis_dir, "fluscan-1.1-output", core.COMPLETION_MARKER_FILENAME))
+        assert os.path.exists(os.path.join(workflow["output_dir"], "summary", RUN_ID, f"{RUN_ID}_fluscan_status.csv"))
+        sheet = parsers.read_csv(os.path.join(analysis_dir, "samplesheets", f"{RUN_ID}.csv"))
+        assert all(r["FASTA"].startswith(workflow["nfflu_summary_dir"]) for r in sheet)
