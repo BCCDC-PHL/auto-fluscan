@@ -175,7 +175,7 @@ def analyze_run(config, run, dry_run=False):
         if os.path.exists(_marker_path(output_dir)):
             continue
         if queued and not analysis.run_pipeline(config, pipeline, run, dry_run=dry_run):
-            logging.error(json.dumps({"event_type": "run_failed", "run_id": run_id, "pipeline_name": pipeline['pipeline_name'], "reason": "analysis_failed"}))
+            logging.error(json.dumps({"event_type": "run_failed", "run_id": run_id, "pipeline_name": pipeline['name'], "reason": "analysis_failed"}))
             return False
         if not dry_run:
             _write_completion_marker(run, output_dir, isolates)

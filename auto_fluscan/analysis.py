@@ -16,8 +16,8 @@ import traceback
 
 
 def short_name(pipeline):
-    """Repo part of ``pipeline_name`` (``BCCDC-PHL/fluscan-nf`` -> ``fluscan-nf``)."""
-    return pipeline['pipeline_name'].split('/')[1]
+    """Repo part of ``name`` (``BCCDC-PHL/fluscan-nf`` -> ``fluscan-nf``)."""
+    return pipeline['name'].split('/')[1]
 
 
 def parse_minor_version(version: str) -> str:
@@ -27,14 +27,14 @@ def parse_minor_version(version: str) -> str:
 
 def pipeline_output_dir(config, run_id, pipeline):
     """Return ``<analysis_output_dir>/<run_id>/<short_name>-<minor>-output``."""
-    minor = parse_minor_version(pipeline['pipeline_version'])
+    minor = parse_minor_version(pipeline['version'])
     return os.path.abspath(os.path.join(config['analysis_output_dir'], run_id, f'{short_name(pipeline)}-{minor}-output'))
 
 
 def prepare_fluscan(pipeline, run, output_dir):
     """Return a copy of the fluscan-nf entry with the run's sample sheet and outdir added."""
     parameters = {'samplesheet_input': run['samplesheet_path'], 'outdir': output_dir}
-    return {**pipeline, 'pipeline_parameters': {**parameters, **pipeline.get('pipeline_parameters', {})}}
+    return {**pipeline, 'parameters': {**parameters, **pipeline.get('parameters', {})}}
 
 
 # Every entry in config['pipelines'] needs a prepare function here; load_config rejects others.
@@ -55,8 +55,8 @@ def _resolve_pipeline_ref(config, pipeline):
 
     :return: (pipeline_ref, revision_args) where revision_args is [] or ['-r', version]
     """
-    name = pipeline['pipeline_name']
-    version = pipeline['pipeline_version']
+    name = pipeline['name']
+    version = pipeline['version']
 
     pipeline_base_dir = config.get('pipeline_base_dir')
     if pipeline_base_dir:
@@ -74,7 +74,7 @@ def _resolve_pipeline_ref(config, pipeline):
 
 def build_pipeline_command(config, pipeline, run):
     """Build the ``nextflow`` command (as a list of strings) for one prepared pipeline on one run."""
-    profile = pipeline.get('pipeline_profile', 'conda')
+    profile = pipeline.get('profile', 'conda')
     pipeline_ref, revision_args = _resolve_pipeline_ref(config, pipeline)
     log_path = os.path.join(run['run_dir'], f"{run['run_id']}_{short_name(pipeline)}.nextflow.log")
 
@@ -89,7 +89,7 @@ def build_pipeline_command(config, pipeline, run):
         '-work-dir', _work_dir(run, pipeline),
     ]
 
-    for flag, value in pipeline['pipeline_parameters'].items():
+    for flag, value in pipeline['parameters'].items():
         if value is None:
             command += ['--' + flag]
         else:
@@ -105,7 +105,7 @@ def prep_environment(config, pipeline, run):
     ``<nextflow_config_path>/<short_name>_nextflow.config`` into the launch dir
     when it exists.
     """
-    singularity_cache_dir = os.path.join(config['singularity_cache_base_dir'], pipeline['pipeline_name'])
+    singularity_cache_dir = os.path.join(config['singularity_cache_base_dir'], pipeline['name'])
     os.makedirs(singularity_cache_dir, exist_ok=True)
 
     nextflow_config_path = config.get('nextflow_config_path')
@@ -136,7 +136,7 @@ def run_pipeline(config, pipeline, run, dry_run=False):
     logging.info(json.dumps({
         "event_type": "analysis_started",
         "run_id": run_id,
-        "pipeline_name": pipeline['pipeline_name'],
+        "pipeline_name": pipeline['name'],
         "pipeline_command": command,
         "dry_run": dry_run,
     }))
@@ -171,5 +171,5 @@ def run_pipeline(config, pipeline, run, dry_run=False):
         }))
         return False
 
-    logging.info(json.dumps({"event_type": "analysis_complete", "run_id": run_id, "pipeline_name": pipeline['pipeline_name'], "output_dir": output_dir}))
+    logging.info(json.dumps({"event_type": "analysis_complete", "run_id": run_id, "pipeline_name": pipeline['name'], "output_dir": output_dir}))
     return True

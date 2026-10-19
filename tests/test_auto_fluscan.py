@@ -29,9 +29,9 @@ def _config(tmp_path):
         "nextflow_path": "nextflow",
         "conda_cache_dir": str(tmp_path / "conda"),
         "singularity_cache_base_dir": str(tmp_path / "singularity"),
-        "pipelines": [{"pipeline_name": "BCCDC-PHL/fluscan-nf", "pipeline_version": "v1.1.0",
+        "pipelines": [{"name": "BCCDC-PHL/fluscan-nf", "version": "v1.1.0",
                        "nextflow_version": "24.10.6",
-                       "pipeline_parameters": {"merge_flumut_mutations": None}}],
+                       "parameters": {"merge_flumut_mutations": None}}],
     }
 
 
@@ -208,8 +208,8 @@ def test_scan_covers_every_workflow(tmp_path, monkeypatch):
 
 def test_pipelines_run_in_order_and_stop_at_a_failure(tmp_path, monkeypatch, caplog):
     config = _config(tmp_path)
-    config["pipelines"].insert(0, {"pipeline_name": "BCCDC-PHL/tiny-nf", "pipeline_version": "v0.1.0",
-                                   "nextflow_version": "24.10.6", "pipeline_parameters": {}})
+    config["pipelines"].insert(0, {"name": "BCCDC-PHL/tiny-nf", "version": "v0.1.0",
+                                   "nextflow_version": "24.10.6", "parameters": {}})
     monkeypatch.setitem(analysis.PREPARE_BY_SHORT_NAME, "tiny-nf", analysis.prepare_fluscan)
     _summary_folder(tmp_path)
     calls = []
@@ -237,7 +237,7 @@ def test_pipelines_run_in_order_and_stop_at_a_failure(tmp_path, monkeypatch, cap
 def test_config_rejects_unsupported_pipelines(tmp_path):
     config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS}
     config_path = tmp_path / "config.json"
-    for pipelines in ([{"pipeline_name": "BCCDC-PHL/unknown-nf"}], []):
+    for pipelines in ([{"name": "BCCDC-PHL/unknown-nf"}], []):
         config_path.write_text(json.dumps({**config, "pipelines": pipelines}))
         with pytest.raises(ValueError):
             config_module.load_config(str(config_path))

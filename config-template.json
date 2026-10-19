@@ -29,11 +29,11 @@
     "pipeline_base_dir": "/path/to/pipeline/base/dir",
     "pipelines": [
         {
-            "pipeline_name": "BCCDC-PHL/fluscan-nf",
-            "pipeline_version": "v1.1.0",
-            "pipeline_profile": "conda",
+            "name": "BCCDC-PHL/fluscan-nf",
+            "version": "v1.1.0",
+            "profile": "conda",
             "nextflow_version": "24.10.6",
-            "pipeline_parameters": {
+            "parameters": {
                 "merge_flumut_mutations": null,
                 "emit_no_mature_vcf": null
             }

@@ -46,14 +46,14 @@ Copy `config-template.json` and edit the paths.
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
-| `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<pipeline_name>`, keeping images off `/tmp` |
+| `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<name>`, keeping images off `/tmp` |
 | `nextflow_config_path` | Optional: `<repo>_nextflow.config` here (e.g. `fluscan-nf_nextflow.config`) is copied into that pipeline's launch dir as `nextflow.config` |
 | `pipeline_base_dir` | Optional: local `<base>/<name>/<version>` checkout. If omitted, the pipeline runs remotely with `-r <version>` |
 | `pipelines` | Pipelines to run per run, in order, as in auto-nfflu. Must include `BCCDC-PHL/fluscan-nf` |
-| `pipelines[].pipeline_name`, `pipeline_version` | `<org>/<repo>` and release tag. The repo part must have a prepare function in `analysis.PREPARE_BY_SHORT_NAME` |
-| `pipelines[].pipeline_profile` | Nextflow `-profile`. Default `conda` |
+| `pipelines[].name`, `version` | `<org>/<repo>` and release tag. The repo part must have a prepare function in `analysis.PREPARE_BY_SHORT_NAME` |
+| `pipelines[].profile` | Nextflow `-profile`. Default `conda` |
 | `pipelines[].nextflow_version` | Exported as `NXF_VER` |
-| `pipelines[].pipeline_parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations`, `emit_no_mature_vcf` |
+| `pipelines[].parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations`, `emit_no_mature_vcf` |
 
 Any other top-level key set inside a workflow, such as `subtype_db`, overrides it
 for that workflow.
