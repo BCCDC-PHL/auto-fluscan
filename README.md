@@ -13,7 +13,8 @@ directory. For each sequencing run in a workflow it:
    `<run_id>_run_summary.csv` plus one `<FastQID>.consensus.fasta` symlink per sample.
 2. Writes a fluscan-nf sample sheet (`ID,FASTA,DB`). Each isolate's final subtype call
    (the run summary's `subtype` column) picks its reference bundle from `subtype_db`.
-3. Runs `nextflow run fluscan-nf --samplesheet_input <sheet>`.
+3. Runs each pipeline in `pipelines`, in order. The default list holds only
+   `nextflow run fluscan-nf --samplesheet_input <sheet>`.
 4. Copies fluscan's run-level tables into a summary folder and writes a per-isolate
    status CSV.
 
@@ -46,10 +47,13 @@ Copy `config-template.json` and edit the paths.
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
 | `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<pipeline_name>`, keeping images off `/tmp` |
-| `nextflow_config_path` | Optional: `fluscan-nf_nextflow.config` here is copied into the launch dir as `nextflow.config` |
-| `fluscan_pipeline.nextflow_version` | Exported as `NXF_VER` |
+| `nextflow_config_path` | Optional: `<repo>_nextflow.config` here (e.g. `fluscan-nf_nextflow.config`) is copied into that pipeline's launch dir as `nextflow.config` |
 | `pipeline_base_dir` | Optional: local `<base>/<name>/<version>` checkout. If omitted, the pipeline runs remotely with `-r <version>` |
-| `fluscan_pipeline.pipeline_parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations` |
+| `pipelines` | Pipelines to run per run, in order, as in auto-nfflu. Must include `BCCDC-PHL/fluscan-nf` |
+| `pipelines[].pipeline_name`, `pipeline_version` | `<org>/<repo>` and release tag. The repo part must have a prepare function in `analysis.PREPARE_BY_SHORT_NAME` |
+| `pipelines[].pipeline_profile` | Nextflow `-profile`. Default `conda` |
+| `pipelines[].nextflow_version` | Exported as `NXF_VER` |
+| `pipelines[].pipeline_parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations`, `emit_no_mature_vcf` |
 
 Any other top-level key set inside a workflow, such as `subtype_db`, overrides it
 for that workflow.
@@ -57,28 +61,38 @@ for that workflow.
 An isolate is left out of the sample sheet when its subtype has no entry in
 `subtype_db` (including an empty subtype) or when its consensus FASTA link is
 missing. It still gets a row in the status CSV. A run with nothing to analyse skips
-fluscan and is marked complete.
+every pipeline and marks each complete.
+
+### Pipeline order
+
+A pipeline runs only after every pipeline before it in the list has completed.
+Each writes `analysis_complete.json` into its own output directory on success,
+and completed pipelines are skipped. Changing one pipeline's version gives it a
+new output directory, so the next scan runs it. Pipelines after it that already
+completed are not re-run. Adding a pipeline means adding its prepare
+function to `PREPARE_BY_SHORT_NAME`; it sets the pipeline's inputs and `outdir`.
 
 ### Completed and failed runs
 
-`fluscan_analysis_complete.json` is written once fluscan-nf succeeds, before
-results are collected. Each scan opens with a collection pass, across every
+Results are collected from fluscan-nf's output once its `analysis_complete.json` is
+written. Each scan opens with a collection pass, across every
 workflow, over every run the configured fluscan version completed: it writes any summary output that is
 missing (a copy that failed, an interrupted collection) and leaves existing files
 alone. Delete a file from the summary folder to have it rewritten. The work
 directory is removed only once the status CSV exists.
 
-A run is started only when its fluscan output directory does not exist. A failed
-or interrupted run keeps that directory and its work directory, is logged as
-`previous_analysis_incomplete` on every scan, and is not retried. To retry it,
-delete `<output_dir>/analysis/<run_id>/fluscan-<minor>-output/`. A completed run
+A run is started only when some pipeline's output directory does not exist. A
+failed or interrupted pipeline keeps its output directory, without
+`analysis_complete.json`, and the run's work directory. The run is logged as
+`previous_analysis_incomplete` on every scan and is not retried. To retry it,
+delete that pipeline's `<output_dir>/analysis/<run_id>/<repo>-<minor>-output/`. A completed run
 whose run summary or FASTA links have changed since is logged as
-`upstream_changed_since_analysis` and is not re-run; delete the output directory
+`upstream_changed_since_analysis` and is not re-run; delete the output directories
 to re-run it.
 
-A scan stops at the first failed fluscan run, skipping any workflows after it,
+A scan stops at the first failed pipeline run, skipping any workflows after it,
 so a broken setup (a wrong `nextflow_path`, a conda environment that will not
-build) fails one run per scan instead of every pending run. A run that fails before fluscan starts, such as one
+build) fails one run per scan instead of every pending run. A run that fails before any pipeline starts, such as one
 with an unreadable run summary, has no output directory yet: it is logged as
 `run_failed` and tried again next scan.
 
@@ -90,9 +104,10 @@ Per workflow:
 <nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv                 # input
 <nfflu_summary_dir>/<run_id>/<FastQID>.consensus.fasta                # input (collector symlinks)
 <output_dir>/analysis/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA,DB; fluscan's run_name is <run_id>
-<output_dir>/analysis/<run_id>/fluscan-<minor>-output/                # fluscan --outdir
-<output_dir>/analysis/<run_id>/fluscan-<minor>-output/fluscan_analysis_complete.json   # fluscan-nf finished; enables the collection pass
-<analysis_work_dir>/work-<run_id>_fluscan_<timestamp>/                # nextflow -work-dir, shared by all workflows
+<output_dir>/analysis/<run_id>/<run_id>_<repo>.nextflow.log         # one per pipeline
+<output_dir>/analysis/<run_id>/<repo>-<minor>-output/                 # pipeline --outdir, e.g. fluscan-nf-1.1-output
+<output_dir>/analysis/<run_id>/<repo>-<minor>-output/analysis_complete.json   # pipeline finished; fluscan-nf's enables the collection pass
+<analysis_work_dir>/work-<run_id>_fluscan_<timestamp>/<repo>/         # nextflow -work-dir, shared by all workflows
 <output_dir>/summary/<run_id>/                                        # collected outputs, below
 ```
 
@@ -116,7 +131,7 @@ The summary folder holds fluscan's `consensus_qc_summary.tsv`,
 | `config.py` | JSON config loading and defaults |
 | `core.py` | `find_runs()` (discovery and gating), `analyze_run()` |
 | `pre_analysis.py` | Run summary to sample sheet |
-| `analysis.py` | Build and run the `nextflow run fluscan-nf` command |
+| `analysis.py` | Prepare, build and run each pipeline's `nextflow run` command |
 | `post_analysis.py` | Collect fluscan tables, write the status CSV |
 | `parsers.py` | CSV helpers |
 

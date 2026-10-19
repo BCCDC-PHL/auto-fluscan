@@ -1,7 +1,10 @@
+import json
 import os
 import shutil
 
-from auto_fluscan import analysis, core, parsers, post_analysis, pre_analysis
+import pytest
+
+from auto_fluscan import analysis, config as config_module, core, parsers, post_analysis, pre_analysis
 from auto_fluscan.__main__ import scan_once
 
 RUN_ID = "260220_TEST"
@@ -26,10 +29,14 @@ def _config(tmp_path):
         "nextflow_path": "nextflow",
         "conda_cache_dir": str(tmp_path / "conda"),
         "singularity_cache_base_dir": str(tmp_path / "singularity"),
-        "fluscan_pipeline": {"pipeline_name": "BCCDC-PHL/fluscan-nf", "pipeline_version": "v1.1.0",
-                             "nextflow_version": "24.10.6",
-                             "pipeline_parameters": {"merge_flumut_mutations": None}},
+        "pipelines": [{"pipeline_name": "BCCDC-PHL/fluscan-nf", "pipeline_version": "v1.1.0",
+                       "nextflow_version": "24.10.6",
+                       "pipeline_parameters": {"merge_flumut_mutations": None}}],
     }
+
+
+def _fluscan_dir(config, run_id):
+    return analysis.pipeline_output_dir(config, run_id, core.fluscan_pipeline(config))
 
 
 def _summary_folder(tmp_path, summary_dir_name="nfflu_summary"):
@@ -63,12 +70,16 @@ def test_samplesheet_and_status(tmp_path):
     assert [(r["ID"], r["DB"]) for r in sheet] == [("S1", "/refs/gsgd"), ("25-7015--WLH25-1607", "/refs/wisconsin588")]
     assert all(os.path.exists(r["FASTA"]) for r in sheet)
 
-    command = analysis.build_pipeline_command(config, run)
+    fluscan = core.fluscan_pipeline(config)
+    command = analysis.build_pipeline_command(config, analysis.prepare_fluscan(fluscan, run, run["output_dir"]), run)
+    assert run["output_dir"].endswith(os.path.join(RUN_ID, "fluscan-nf-1.1-output"))
     assert command[command.index("--samplesheet_input") + 1] == run["samplesheet_path"]
+    assert command[command.index("--outdir") + 1] == run["output_dir"]
+    assert command[command.index("-work-dir") + 1] == os.path.join(run["work_dir"], "fluscan-nf")
     assert "--fasta_input" not in command and "--db" not in command
     assert command[-1] == "--merge_flumut_mutations"
 
-    env = analysis.prep_environment(config, run)
+    env = analysis.prep_environment(config, fluscan, run)
     assert env["NXF_SINGULARITY_CACHEDIR"] == str(tmp_path / "singularity" / "BCCDC-PHL" / "fluscan-nf")
     assert env["NXF_CONDA_CACHEDIR"] == config["conda_cache_dir"] and env["NXF_VER"] == "24.10.6"
 
@@ -89,7 +100,7 @@ def test_samplesheet_and_status(tmp_path):
         "S3": ("", "skipped_no_db"), "S4": ("", "skipped_no_fasta"), "NEG": ("", "skipped_no_db"),
     }
 
-    core._write_completion_marker(config, run, isolates)
+    core._write_completion_marker(run, run["output_dir"], isolates)
     assert list(core.find_runs(config)) == []
 
 
@@ -99,7 +110,7 @@ def _completed_run(tmp_path, monkeypatch):
     _summary_folder(tmp_path)
     run = next(core.find_runs(config))
 
-    def fake_pipeline(config, run, dry_run=False):
+    def fake_pipeline(config, pipeline, run, dry_run=False):
         os.makedirs(os.path.join(run["output_dir"], "aggregate"))
         parsers.write_csv([{"input_id": "S1", "sample_id": "S1", "db": "gsgd"}],
                           os.path.join(run["output_dir"], "aggregate", "sample_ids.csv"))
@@ -142,7 +153,7 @@ def test_failed_collection_is_filled_in_later(tmp_path, monkeypatch):
 def test_failed_run_is_not_retried(tmp_path, caplog):
     config = _config(tmp_path)
     _summary_folder(tmp_path)
-    os.makedirs(core.output_dir_for(config, RUN_ID))
+    os.makedirs(_fluscan_dir(config, RUN_ID))
 
     assert list(core.find_runs(config)) == []
     assert "previous_analysis_incomplete" in caplog.text
@@ -163,7 +174,7 @@ def test_bad_run_summary_does_not_stop_the_scan(tmp_path, caplog):
 
     scan_once(config)
     assert "run_failed" in caplog.text
-    assert not os.path.exists(core.output_dir_for(config, RUN_ID))
+    assert not os.path.exists(_fluscan_dir(config, RUN_ID))
 
 
 def test_scan_stops_at_first_failed_run(tmp_path):
@@ -175,8 +186,8 @@ def test_scan_stops_at_first_failed_run(tmp_path):
     (newer / f"{RUN_ID}_run_summary.csv").rename(newer / "260221_TEST_run_summary.csv")
 
     scan_once(config)
-    assert os.path.exists(core.output_dir_for(config, "260221_TEST"))
-    assert not os.path.exists(core.output_dir_for(config, RUN_ID))
+    assert os.path.exists(_fluscan_dir(config, "260221_TEST"))
+    assert not os.path.exists(_fluscan_dir(config, RUN_ID))
 
 
 def test_scan_covers_every_workflow(tmp_path, monkeypatch):
@@ -184,12 +195,49 @@ def test_scan_covers_every_workflow(tmp_path, monkeypatch):
     config["workflows"].append({"name": "nanopore", "nfflu_summary_dir": str(tmp_path / "nanopore_summary"), "output_dir": str(tmp_path / "nanopore_out")})
     _summary_folder(tmp_path)
     _summary_folder(tmp_path, "nanopore_summary")
-    monkeypatch.setattr(analysis, "run_pipeline", lambda config, run, dry_run=False: True)
+    monkeypatch.setattr(analysis, "run_pipeline", lambda config, pipeline, run, dry_run=False: True)
 
     scan_once(config)
     for workflow in config["workflows"]:
         analysis_dir = os.path.join(workflow["output_dir"], "analysis", RUN_ID)
-        assert os.path.exists(os.path.join(analysis_dir, "fluscan-1.1-output", core.COMPLETION_MARKER_FILENAME))
+        assert os.path.exists(os.path.join(analysis_dir, "fluscan-nf-1.1-output", core.COMPLETION_MARKER_FILENAME))
         assert os.path.exists(os.path.join(workflow["output_dir"], "summary", RUN_ID, f"{RUN_ID}_fluscan_status.csv"))
         sheet = parsers.read_csv(os.path.join(analysis_dir, "samplesheets", f"{RUN_ID}.csv"))
         assert all(r["FASTA"].startswith(workflow["nfflu_summary_dir"]) for r in sheet)
+
+
+def test_pipelines_run_in_order_and_stop_at_a_failure(tmp_path, monkeypatch, caplog):
+    config = _config(tmp_path)
+    config["pipelines"].insert(0, {"pipeline_name": "BCCDC-PHL/tiny-nf", "pipeline_version": "v0.1.0",
+                                   "nextflow_version": "24.10.6", "pipeline_parameters": {}})
+    monkeypatch.setitem(analysis.PREPARE_BY_SHORT_NAME, "tiny-nf", analysis.prepare_fluscan)
+    _summary_folder(tmp_path)
+    calls = []
+
+    def fake_pipeline(config, pipeline, run, dry_run=False):
+        calls.append(analysis.short_name(pipeline))
+        os.makedirs(analysis.pipeline_output_dir(config, run["run_id"], pipeline))
+        return analysis.short_name(pipeline) != "tiny-nf"
+
+    monkeypatch.setattr(analysis, "run_pipeline", fake_pipeline)
+    scan_once(config)
+    assert calls == ["tiny-nf"]
+    assert list(core.find_runs(config)) == []
+    assert "previous_analysis_incomplete" in caplog.text
+
+    shutil.rmtree(os.path.join(config["analysis_output_dir"], RUN_ID, "tiny-nf-0.1-output"))
+    calls.clear()
+    monkeypatch.setattr(analysis, "run_pipeline", lambda config, pipeline, run, dry_run=False: calls.append(analysis.short_name(pipeline)) or True)
+    scan_once(config)
+    assert calls == ["tiny-nf", "fluscan-nf"]
+    for name in ("tiny-nf-0.1-output", "fluscan-nf-1.1-output"):
+        assert os.path.exists(os.path.join(config["analysis_output_dir"], RUN_ID, name, core.COMPLETION_MARKER_FILENAME))
+
+
+def test_config_rejects_unsupported_pipelines(tmp_path):
+    config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS}
+    config_path = tmp_path / "config.json"
+    for pipelines in ([{"pipeline_name": "BCCDC-PHL/unknown-nf"}], []):
+        config_path.write_text(json.dumps({**config, "pipelines": pipelines}))
+        with pytest.raises(ValueError):
+            config_module.load_config(str(config_path))

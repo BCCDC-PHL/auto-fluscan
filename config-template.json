@@ -27,13 +27,16 @@
     "singularity_cache_base_dir": "/path/to/singularity/cache",
     "conda_cache_dir": "/path/to/conda/cache",
     "pipeline_base_dir": "/path/to/pipeline/base/dir",
-    "fluscan_pipeline": {
-        "pipeline_name": "BCCDC-PHL/fluscan-nf",
-        "pipeline_version": "v1.1.0",
-        "pipeline_profile": "conda",
-        "nextflow_version": "24.10.6",
-        "pipeline_parameters": {
-            "merge_flumut_mutations": null
+    "pipelines": [
+        {
+            "pipeline_name": "BCCDC-PHL/fluscan-nf",
+            "pipeline_version": "v1.1.0",
+            "pipeline_profile": "conda",
+            "nextflow_version": "24.10.6",
+            "pipeline_parameters": {
+                "merge_flumut_mutations": null,
+                "emit_no_mature_vcf": null
+            }
         }
-    }
+    ]
 }
