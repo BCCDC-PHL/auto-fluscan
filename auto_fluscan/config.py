@@ -10,6 +10,8 @@ import json
 import logging
 import os
 
+from auto_fluscan import analysis
+
 # Defaults applied for any key the user omits from the config file.
 DEFAULTS = {
     "run_id_regex": None,                    # optional filter on run directory names
@@ -27,7 +29,7 @@ REQUIRED_KEYS = (
     "nextflow_path",
     "conda_cache_dir",
     "singularity_cache_base_dir",
-    "fluscan_pipeline",
+    "pipelines",
 )
 REQUIRED_WORKFLOW_KEYS = ("name", "nfflu_summary_dir", "output_dir")
 
@@ -38,7 +40,8 @@ def load_config(config_path: str) -> dict:
     keys, and expand the excluded-runs list.
 
     :raises KeyError: if a required top-level or workflow key is missing.
-    :raises ValueError: if two workflows share a name or output_dir.
+    :raises ValueError: if two workflows share a name or output_dir, or the
+        pipelines lack fluscan-nf or include one with no prepare function.
     """
     with open(config_path, 'r') as f:
         config = json.load(f)
@@ -61,6 +64,13 @@ def load_config(config_path: str) -> dict:
         values = [workflow[key] for workflow in config['workflows']]
         if len(set(values)) != len(values):
             raise ValueError(f"Workflow {key} values must be unique: {values}")
+
+    short_names = [analysis.short_name(pipeline) for pipeline in config['pipelines']]
+    unsupported = [name for name in short_names if name not in analysis.PREPARE_BY_SHORT_NAME]
+    if unsupported:
+        raise ValueError(f"Pipelines not supported: {unsupported}")
+    if 'fluscan-nf' not in short_names:
+        raise ValueError(f"Pipelines must include fluscan-nf: {short_names}")
 
     config['excluded_runs'] = []
     excluded_runs_list = config.get('excluded_runs_list')

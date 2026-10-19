@@ -3,8 +3,9 @@ Discovery and orchestration for auto-fluscan.
 
 ``find_runs`` scans nf-flu summary folders (one per sequencing run, written by
 auto-nfflu through nfflu-results-collector) for runs that are ready to process,
-and ``analyze_run`` runs the three phases (sample sheet -> fluscan-nf -> collect)
-for one run. Mirrors auto-nfflu's ``find_fastq_dirs`` / ``analyze_run`` split.
+and ``analyze_run`` writes the sample sheet, runs ``config['pipelines']`` in
+order, then collects fluscan-nf's results for one run. Mirrors auto-nfflu's
+``find_fastq_dirs`` / ``analyze_run`` split.
 """
 
 import datetime
@@ -19,21 +20,15 @@ from auto_fluscan import analysis
 from auto_fluscan import post_analysis
 from auto_fluscan import pre_analysis
 
-COMPLETION_MARKER_FILENAME = "fluscan_analysis_complete.json"
+COMPLETION_MARKER_FILENAME = "analysis_complete.json"
 
 
-def parse_minor_version(version: str) -> str:
-    """
-    Reduce a version string to ``major.minor`` for output-dir naming
-    (e.g. ``v1.1.0`` -> ``1.1``), matching fluscan's own ``fluscan-<minor>``.
-    """
-    return '.'.join(str(version).lstrip('vV').split('.')[:2])
+def fluscan_pipeline(config):
+    return next(p for p in config['pipelines'] if analysis.short_name(p) == 'fluscan-nf')
 
 
-def output_dir_for(config, run_id: str) -> str:
-    minor = parse_minor_version(config['fluscan_pipeline']['pipeline_version'])
-    run_dir = os.path.abspath(os.path.join(config['analysis_output_dir'], run_id))
-    return os.path.join(run_dir, f'fluscan-{minor}-output')
+def _marker_path(output_dir):
+    return os.path.join(output_dir, COMPLETION_MARKER_FILENAME)
 
 
 def _attach_paths(config, run):
@@ -45,16 +40,13 @@ def _attach_paths(config, run):
     run['run_dir'] = run_dir
     # fluscan names the run after the sample sheet, so this keeps run_name == run_id.
     run['samplesheet_path'] = os.path.join(run_dir, 'samplesheets', f'{run_id}.csv')
-    run['output_dir'] = output_dir_for(config, run_id)
+    # fluscan-nf's output dir, which post_analysis collects from.
+    run['output_dir'] = analysis.pipeline_output_dir(config, run_id, fluscan_pipeline(config))
+    # Each pipeline works in <work_dir>/<short_name>.
     run['work_dir'] = os.path.abspath(
         os.path.join(config['analysis_work_dir'], f'work-{run_id}_fluscan_{timestamp}')
     )
-    run['nextflow_log_path'] = os.path.join(run_dir, f'{run_id}_fluscan-nf.nextflow.log')
     return run
-
-
-def _completion_marker_path(config, run_id):
-    return os.path.join(output_dir_for(config, run_id), COMPLETION_MARKER_FILENAME)
 
 
 def _newest_mtime(paths):
@@ -72,9 +64,10 @@ def _is_quiescent(paths, min_seconds_since_modified):
 def find_runs(config):
     """
     Yield a run dict for each ``<nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv``
-    that passes the filters, has no fluscan output dir yet, and has stopped changing.
-    A failed or interrupted run keeps its output dir, so it waits for someone to
-    delete it instead of re-running every scan.
+    that passes the filters, has a pipeline with no output dir yet, and has stopped
+    changing. A failed or interrupted pipeline keeps its output dir without a
+    completion marker, so the run waits for someone to delete it instead of
+    re-running every scan.
     """
     nfflu_summary_dir = config['nfflu_summary_dir']
     run_id_regex = config.get('run_id_regex')
@@ -100,12 +93,14 @@ def find_runs(config):
         # The collector writes the run summary before the FASTA symlinks, so watch both.
         watched = [run_summary_path] + glob.glob(os.path.join(entry.path, '*.consensus.fasta'))
 
-        output_dir = output_dir_for(config, run_id)
-        if os.path.exists(output_dir):
-            marker_path = _completion_marker_path(config, run_id)
-            if not os.path.exists(marker_path):
-                logging.warning(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "previous_analysis_incomplete", "output_dir": output_dir}))
-            elif _newest_mtime(watched) > os.path.getmtime(marker_path):
+        output_dirs = [analysis.pipeline_output_dir(config, run_id, p) for p in config['pipelines']]
+        incomplete = [d for d in output_dirs if os.path.exists(d) and not os.path.exists(_marker_path(d))]
+        if incomplete:
+            logging.warning(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "previous_analysis_incomplete", "output_dir": incomplete[0]}))
+            continue
+        if all(os.path.exists(d) for d in output_dirs):
+            marker_path = _marker_path(output_dirs[-1])
+            if _newest_mtime(watched) > os.path.getmtime(marker_path):
                 logging.warning(json.dumps({"event_type": "upstream_changed_since_analysis", "run_id": run_id, "marker_path": marker_path}))
             else:
                 logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "already_complete"}))
@@ -123,9 +118,9 @@ def find_runs(config):
         })
 
 
-def _write_completion_marker(config, run, isolates):
-    os.makedirs(run['output_dir'], exist_ok=True)
-    marker_path = _completion_marker_path(config, run['run_id'])
+def _write_completion_marker(run, output_dir, isolates):
+    os.makedirs(output_dir, exist_ok=True)
+    marker_path = _marker_path(output_dir)
     with open(marker_path, 'w') as outfile:
         json.dump({
             "run_id": run['run_id'],
@@ -133,7 +128,7 @@ def _write_completion_marker(config, run, isolates):
             "isolate_count": len(isolates),
             "analysed_count": sum(1 for i in isolates if i['status'] == 'queued'),
             "samplesheet_path": run['samplesheet_path'],
-            "output_dir": run['output_dir'],
+            "output_dir": output_dir,
             "work_dir": run['work_dir'],
             "isolates": isolates,
         }, outfile, indent=2)
@@ -143,10 +138,10 @@ def _write_completion_marker(config, run, isolates):
 
 def collect_missing_results(config):
     """
-    Write any missing summary output for every run the configured fluscan version
-    completed, so a collection that failed or was interrupted is filled in later.
+    Write any missing summary output for every run the configured fluscan-nf
+    version completed, so a collection that failed or was interrupted is filled in later.
     """
-    marker_glob = os.path.join(output_dir_for(config, '*'), COMPLETION_MARKER_FILENAME)
+    marker_glob = _marker_path(analysis.pipeline_output_dir(config, '*', fluscan_pipeline(config)))
     for marker_path in sorted(glob.glob(marker_glob)):
         run_id = os.path.basename(os.path.dirname(os.path.dirname(marker_path)))
         if run_id in config['excluded_runs']:
@@ -164,23 +159,26 @@ def collect_missing_results(config):
 
 def analyze_run(config, run, dry_run=False):
     """
-    Write the run's sample sheet, run fluscan-nf on it, mark the run complete,
-    then collect results. A run with nothing to analyse skips fluscan but is
-    still marked complete. ``collect_missing_results`` fills in collection later.
-    Returns False if fluscan-nf failed.
+    Write the run's sample sheet, run each pipeline not yet complete in order,
+    marking each complete, then collect results. A run with nothing to analyse
+    skips the pipelines but still marks each complete. ``collect_missing_results``
+    fills in collection later. Returns False at the first failed pipeline.
     """
     run_id = run['run_id']
     logging.info(json.dumps({"event_type": "run_analysis_started", "run_id": run_id, "dry_run": dry_run}))
 
     isolates = pre_analysis.write_samplesheet(config, run, dry_run=dry_run)
 
-    if any(i['status'] == 'queued' for i in isolates):
-        if not analysis.run_pipeline(config, run, dry_run=dry_run):
-            logging.error(json.dumps({"event_type": "run_failed", "run_id": run_id, "reason": "analysis_failed"}))
+    queued = any(i['status'] == 'queued' for i in isolates)
+    for pipeline in config['pipelines']:
+        output_dir = analysis.pipeline_output_dir(config, run_id, pipeline)
+        if os.path.exists(_marker_path(output_dir)):
+            continue
+        if queued and not analysis.run_pipeline(config, pipeline, run, dry_run=dry_run):
+            logging.error(json.dumps({"event_type": "run_failed", "run_id": run_id, "pipeline_name": pipeline['name'], "reason": "analysis_failed"}))
             return False
-
-    if not dry_run:
-        _write_completion_marker(config, run, isolates)
+        if not dry_run:
+            _write_completion_marker(run, output_dir, isolates)
 
     try:
         post_analysis.collect_results(config, run, isolates, dry_run=dry_run)
