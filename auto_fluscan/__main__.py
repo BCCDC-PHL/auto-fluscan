@@ -43,10 +43,7 @@ def _load_config_or_none(config_path):
 
 def scan_once(config, dry_run=False):
     """Run one discovery + analysis cycle over every workflow, stopping at the first failed fluscan run."""
-    workflows = [{**config, **workflow,
-                  "analysis_output_dir": os.path.join(workflow['output_dir'], 'analysis'),
-                  "summary_output_dir": os.path.join(workflow['output_dir'], 'summary')}
-                 for workflow in config['workflows']]
+    workflows = [{**config, **workflow} for workflow in config['workflows']]
     if not dry_run:
         for workflow in workflows:
             core.collect_missing_results(workflow)

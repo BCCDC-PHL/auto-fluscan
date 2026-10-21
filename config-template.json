@@ -3,12 +3,14 @@
         {
             "name": "illumina",
             "nfflu_summary_dir": "/path/to/auto-nfflu/illumina/summary/outputs",
-            "output_dir": "/path/to/fluscan/illumina"
+            "analysis_output_dir": "/path/to/fluscan/illumina/analysis",
+            "summary_output_dir": "/path/to/fluscan/illumina/summary"
         },
         {
             "name": "external_nanopore",
             "nfflu_summary_dir": "/path/to/auto-nfflu/external_nanopore/summary/outputs",
-            "output_dir": "/path/to/fluscan/external_nanopore"
+            "analysis_output_dir": "/path/to/fluscan/external_nanopore/analysis",
+            "summary_output_dir": "/path/to/fluscan/external_nanopore/summary"
         }
     ],
     "subtype_db": {

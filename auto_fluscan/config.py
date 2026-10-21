@@ -31,7 +31,7 @@ REQUIRED_KEYS = (
     "singularity_cache_base_dir",
     "pipelines",
 )
-REQUIRED_WORKFLOW_KEYS = ("name", "nfflu_summary_dir", "output_dir")
+REQUIRED_WORKFLOW_KEYS = ("name", "nfflu_summary_dir", "analysis_output_dir", "summary_output_dir")
 
 
 def load_config(config_path: str) -> dict:
@@ -40,7 +40,7 @@ def load_config(config_path: str) -> dict:
     keys, and expand the excluded-runs list.
 
     :raises KeyError: if a required top-level or workflow key is missing.
-    :raises ValueError: if two workflows share a name or output_dir, or the
+    :raises ValueError: if two workflows share a name or output dir, or the
         pipelines lack fluscan-nf or include one with no prepare function.
     """
     with open(config_path, 'r') as f:
@@ -60,7 +60,7 @@ def load_config(config_path: str) -> dict:
         }))
         raise KeyError(f"Config is missing required keys: {missing}")
 
-    for key in ('name', 'output_dir'):
+    for key in ('name', 'analysis_output_dir', 'summary_output_dir'):
         values = [workflow[key] for workflow in config['workflows']]
         if len(set(values)) != len(values):
             raise ValueError(f"Workflow {key} values must be unique: {values}")
