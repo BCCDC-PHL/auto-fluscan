@@ -34,10 +34,11 @@ Copy `config-template.json` and edit the paths.
 
 | Key | Purpose |
 |-----|---------|
-| `workflows` | List of workflows to scan, in order. Each has the three keys below |
+| `workflows` | List of workflows to scan, in order. Each has the four keys below |
 | `workflows[].name` | Unique name, used in log events |
 | `workflows[].nfflu_summary_dir` | An auto-nfflu `summary_output_dir`: one `<run_id>/` folder per run |
-| `workflows[].output_dir` | Unique per workflow: sample sheets, Nextflow logs and fluscan output under `analysis/`, collected tables and status CSV under `summary/` |
+| `workflows[].analysis_output_dir` | Unique per workflow: sample sheets, Nextflow logs and pipeline output, one `<run_id>/` folder per run |
+| `workflows[].summary_output_dir` | Unique per workflow: collected tables and status CSV, one `<run_id>/` folder per run |
 | `subtype_db` | Subtype (as the run summary spells it, e.g. `H5N1`) to fluscan reference bundle root. One bundle per subtype |
 | `run_id_regex` | Optional filter on run folder names |
 | `min_seconds_since_modified` | A run is processed only once its run summary and FASTA links are this old. Default 60 |
@@ -85,7 +86,7 @@ A run is started only when some pipeline's output directory does not exist. A
 failed or interrupted pipeline keeps its output directory, without
 `analysis_complete.json`, and the run's work directory. The run is logged as
 `previous_analysis_incomplete` on every scan and is not retried. To retry it,
-delete that pipeline's `<output_dir>/analysis/<run_id>/<repo>-<minor>-output/`. A completed run
+delete that pipeline's `<analysis_output_dir>/<run_id>/<repo>-<minor>-output/`. A completed run
 whose run summary or FASTA links have changed since is logged as
 `upstream_changed_since_analysis` and is not re-run; delete the output directories
 to re-run it.
@@ -103,12 +104,12 @@ Per workflow:
 ```
 <nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv                 # input
 <nfflu_summary_dir>/<run_id>/<FastQID>.consensus.fasta                # input (collector symlinks)
-<output_dir>/analysis/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA,DB; fluscan's run_name is <run_id>
-<output_dir>/analysis/<run_id>/<run_id>_<repo>.nextflow.log         # one per pipeline
-<output_dir>/analysis/<run_id>/<repo>-<minor>-output/                 # pipeline --outdir, e.g. fluscan-nf-1.1-output
-<output_dir>/analysis/<run_id>/<repo>-<minor>-output/analysis_complete.json   # pipeline finished; fluscan-nf's enables the collection pass
+<analysis_output_dir>/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA,DB; fluscan's run_name is <run_id>
+<analysis_output_dir>/<run_id>/<run_id>_<repo>.nextflow.log         # one per pipeline
+<analysis_output_dir>/<run_id>/<repo>-<minor>-output/                 # pipeline --outdir, e.g. fluscan-nf-1.1-output
+<analysis_output_dir>/<run_id>/<repo>-<minor>-output/analysis_complete.json   # pipeline finished; fluscan-nf's enables the collection pass
 <analysis_work_dir>/work-<run_id>_fluscan_<timestamp>/<repo>/         # nextflow -work-dir, shared by all workflows
-<output_dir>/summary/<run_id>/                                        # collected outputs, below
+<summary_output_dir>/<run_id>/                                       # collected outputs, below
 ```
 
 The summary folder holds fluscan's `consensus_qc_summary.tsv`,

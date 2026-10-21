@@ -13,12 +13,12 @@ RUN_ID = "260220_TEST"
 def _config(tmp_path):
     """A config with one workflow, carrying that workflow's resolved keys so core functions can take it directly."""
     return {
-        "workflows": [{"name": "test", "nfflu_summary_dir": str(tmp_path / "nfflu_summary"), "output_dir": str(tmp_path / "out")}],
+        "workflows": [{"name": "test", "nfflu_summary_dir": str(tmp_path / "nfflu_summary"),
+                       "analysis_output_dir": str(tmp_path / "analysis"), "summary_output_dir": str(tmp_path / "summary")}],
         "name": "test",
         "nfflu_summary_dir": str(tmp_path / "nfflu_summary"),
-        "output_dir": str(tmp_path / "out"),
-        "analysis_output_dir": str(tmp_path / "out" / "analysis"),
-        "summary_output_dir": str(tmp_path / "out" / "summary"),
+        "analysis_output_dir": str(tmp_path / "analysis"),
+        "summary_output_dir": str(tmp_path / "summary"),
         "subtype_db": {"H5N1": "/refs/gsgd", "H1N1": "/refs/wisconsin588"},
         "run_id_regex": None,
         "excluded_runs": [],
@@ -192,16 +192,17 @@ def test_scan_stops_at_first_failed_run(tmp_path):
 
 def test_scan_covers_every_workflow(tmp_path, monkeypatch):
     config = _config(tmp_path)
-    config["workflows"].append({"name": "nanopore", "nfflu_summary_dir": str(tmp_path / "nanopore_summary"), "output_dir": str(tmp_path / "nanopore_out")})
+    config["workflows"].append({"name": "nanopore", "nfflu_summary_dir": str(tmp_path / "nanopore_summary"),
+                                "analysis_output_dir": str(tmp_path / "nanopore_analysis"), "summary_output_dir": str(tmp_path / "nanopore_summary_out")})
     _summary_folder(tmp_path)
     _summary_folder(tmp_path, "nanopore_summary")
     monkeypatch.setattr(analysis, "run_pipeline", lambda config, pipeline, run, dry_run=False: True)
 
     scan_once(config)
     for workflow in config["workflows"]:
-        analysis_dir = os.path.join(workflow["output_dir"], "analysis", RUN_ID)
+        analysis_dir = os.path.join(workflow["analysis_output_dir"], RUN_ID)
         assert os.path.exists(os.path.join(analysis_dir, "fluscan-nf-1.1-output", core.COMPLETION_MARKER_FILENAME))
-        assert os.path.exists(os.path.join(workflow["output_dir"], "summary", RUN_ID, f"{RUN_ID}_fluscan_status.csv"))
+        assert os.path.exists(os.path.join(workflow["summary_output_dir"], RUN_ID, f"{RUN_ID}_fluscan_status.csv"))
         sheet = parsers.read_csv(os.path.join(analysis_dir, "samplesheets", f"{RUN_ID}.csv"))
         assert all(r["FASTA"].startswith(workflow["nfflu_summary_dir"]) for r in sheet)
 
@@ -241,3 +242,12 @@ def test_config_rejects_unsupported_pipelines(tmp_path):
         config_path.write_text(json.dumps({**config, "pipelines": pipelines}))
         with pytest.raises(ValueError):
             config_module.load_config(str(config_path))
+
+
+def test_config_rejects_shared_output_dirs(tmp_path):
+    config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS}
+    second = {**config["workflows"][0], "name": "nanopore", "analysis_output_dir": str(tmp_path / "nanopore_analysis")}
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({**config, "workflows": config["workflows"] + [second]}))
+    with pytest.raises(ValueError, match="summary_output_dir"):
+        config_module.load_config(str(config_path))
