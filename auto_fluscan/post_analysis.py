@@ -13,20 +13,11 @@ import shutil
 
 from auto_fluscan import parsers
 
-AGGREGATE_FILES = ('consensus_qc_summary.tsv', 'paftools_qc_summary.tsv', 'sample_ids.csv')
-
-
-def _copy_if_exists(source_path, dest_dir):
-    if not os.path.exists(source_path):
-        logging.warning(json.dumps({"event_type": "collect_file_missing", "source_path": source_path}))
-        return
-    shutil.copy2(source_path, os.path.join(dest_dir, os.path.basename(source_path)))
-
 
 def collect_results(config, run, isolates, dry_run=False, only_missing=False):
     """
-    Copy a finished run's aggregate outputs into ``summary_output_dir/<run_id>/``
-    and write ``<run_id>_fluscan_status.csv``, one row per run-summary isolate.
+    Copy a finished run's outputs matching ``summary_globs`` into ``summary_output_dir/<run_id>/``,
+    keeping their relative paths, and write ``<run_id>_fluscan_status.csv``, one row per run-summary isolate.
     With ``only_missing``, outputs already in the summary dir are left alone.
     Deletes the Nextflow work dir, when ``delete_work_dir`` is set, once the
     status CSV exists.
@@ -42,19 +33,24 @@ def collect_results(config, run, isolates, dry_run=False, only_missing=False):
     os.makedirs(summary_dir, exist_ok=True)
     status_csv_path = os.path.join(summary_dir, f'{run_id}_fluscan_status.csv')
 
-    sources = []
+    sources = set()
     if any(i['status'] == 'queued' for i in isolates):
-        sources = [os.path.join(output_dir, 'aggregate', name) for name in AGGREGATE_FILES]
-        sources.append(os.path.join(output_dir, f'{run_id}_fluscan-nf_nextflow_report.html'))
+        for pattern in config['summary_globs']:
+            matches = glob.glob(os.path.join(output_dir, pattern))
+            if not matches:
+                logging.warning(json.dumps({"event_type": "collect_glob_no_match", "run_id": run_id, "pattern": pattern}))
+            sources.update(os.path.relpath(path, output_dir) for path in matches)
 
     # Each output stands alone, so one failure must not cost the others.
-    for source_path in sources:
-        if only_missing and os.path.exists(os.path.join(summary_dir, os.path.basename(source_path))):
+    for rel_path in sorted(sources):
+        dest_path = os.path.join(summary_dir, rel_path)
+        if only_missing and os.path.exists(dest_path):
             continue
         try:
-            _copy_if_exists(source_path, summary_dir)
+            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+            shutil.copy2(os.path.join(output_dir, rel_path), dest_path)
         except OSError as e:
-            logging.error(json.dumps({"event_type": "collect_file_failed", "run_id": run_id, "source_path": source_path, "error": str(e)}))
+            logging.error(json.dumps({"event_type": "collect_file_failed", "run_id": run_id, "source_path": rel_path, "error": str(e)}))
 
     if not (only_missing and os.path.exists(status_csv_path)):
         try:

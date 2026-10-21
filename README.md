@@ -45,6 +45,7 @@ Copy `config-template.json` and edit the paths.
 | `excluded_runs_list` | Optional file of run IDs to skip, one per line |
 | `analysis_work_dir` | Nextflow work directories |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
+| `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. Each copy keeps its relative path. Defaults to the aggregate QC tables, `sample_ids.csv`, the Nextflow report, nextclade final VCFs and all watchlist hit TSVs (see `config-template.json`) |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
 | `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<name>`, keeping images off `/tmp` |
@@ -109,12 +110,12 @@ Per workflow:
 <analysis_output_dir>/<run_id>/<repo>-<minor>-output/                 # pipeline --outdir, e.g. fluscan-nf-1.1-output
 <analysis_output_dir>/<run_id>/<repo>-<minor>-output/analysis_complete.json   # pipeline finished; fluscan-nf's enables the collection pass
 <analysis_work_dir>/work-<run_id>_fluscan_<timestamp>/<repo>/         # nextflow -work-dir, shared by all workflows
-<summary_output_dir>/<run_id>/                                       # collected outputs, below
+<summary_output_dir>/<run_id>/<path>                                # summary_globs matches, at their path under fluscan-nf's outdir
 ```
 
-The summary folder holds fluscan's `consensus_qc_summary.tsv`,
-`paftools_qc_summary.tsv`, `sample_ids.csv` and Nextflow report, plus
-`<run_id>_fluscan_status.csv`:
+The summary folder holds the fluscan-nf files matching `summary_globs`, at the same
+relative path (for example `aggregate/sample_ids.csv`,
+`<sample_id>/nextclade/<sample_id>_..._final.vcf`), plus `<run_id>_fluscan_status.csv`:
 
 | Column | Meaning |
 |--------|---------|
