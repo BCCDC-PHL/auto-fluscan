@@ -19,6 +19,14 @@ DEFAULTS = {
     "scan_interval_seconds": 3600,
     "analyze_runs_in_reverse_order": True,
     "delete_work_dir": True,
+    "summary_globs": [                       # relative to fluscan-nf's outdir; copied to the summary dir keeping that path
+        "aggregate/consensus_qc_summary.tsv",
+        "aggregate/paftools_qc_summary.tsv",
+        "aggregate/sample_ids.csv",
+        "*_fluscan-nf_nextflow_report.html",
+        "*/nextclade/*_final.vcf",
+        "*/*/*_watchlist_hits.tsv",
+    ],
 }
 
 # Keys with no safe default; their absence is a hard error caught at load time.

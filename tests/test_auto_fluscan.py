@@ -29,6 +29,7 @@ def _config(tmp_path):
         "nextflow_path": "nextflow",
         "conda_cache_dir": str(tmp_path / "conda"),
         "singularity_cache_base_dir": str(tmp_path / "singularity"),
+        "summary_globs": config_module.DEFAULTS["summary_globs"],
         "pipelines": [{"name": "BCCDC-PHL/fluscan-nf", "version": "v1.1.0",
                        "nextflow_version": "24.10.6",
                        "parameters": {"merge_flumut_mutations": None}}],
@@ -92,9 +93,15 @@ def test_samplesheet_and_status(tmp_path):
     for branch in ("paftools", "nextclade"):
         os.makedirs(os.path.join(run["output_dir"], "S1", branch))
         open(os.path.join(run["output_dir"], "S1", branch, f"S1__ref__H5N1__HA_{branch}_final.vcf"), "w").close()
+        open(os.path.join(run["output_dir"], "S1", branch, "S1_HA_nai_watchlist_hits.tsv"), "w").close()
 
     post_analysis.collect_results(config, run, isolates)
-    status = parsers.read_csv(os.path.join(config["summary_output_dir"], RUN_ID, f"{RUN_ID}_fluscan_status.csv"))
+    summary_dir = os.path.join(config["summary_output_dir"], RUN_ID)
+    for rel_path in ("aggregate/sample_ids.csv", "S1/nextclade/S1__ref__H5N1__HA_nextclade_final.vcf",
+                     "S1/nextclade/S1_HA_nai_watchlist_hits.tsv", "S1/paftools/S1_HA_nai_watchlist_hits.tsv"):
+        assert os.path.exists(os.path.join(summary_dir, rel_path))
+    assert not os.path.exists(os.path.join(summary_dir, "S1/paftools/S1__ref__H5N1__HA_paftools_final.vcf"))
+    status = parsers.read_csv(os.path.join(summary_dir, f"{RUN_ID}_fluscan_status.csv"))
     assert {r["FastQID"]: (r["sample_id"], r["status"]) for r in status} == {
         "S1": ("S1", "analysed"), "25-7015--WLH25-1607": ("WLH25-1607", "no_output"),
         "S3": ("", "skipped_no_db"), "S4": ("", "skipped_no_fasta"), "NEG": ("", "skipped_no_db"),
@@ -142,11 +149,11 @@ def test_failed_collection_is_filled_in_later(tmp_path, monkeypatch):
     assert not os.path.isdir(run["work_dir"])
 
     # Outputs already on disk are left alone.
-    with open(os.path.join(summary_dir, "sample_ids.csv"), "w") as f:
+    with open(os.path.join(summary_dir, "aggregate", "sample_ids.csv"), "w") as f:
         f.write("kept\n")
     os.remove(status_csv)
     core.collect_missing_results(config)
-    assert open(os.path.join(summary_dir, "sample_ids.csv")).read() == "kept\n"
+    assert open(os.path.join(summary_dir, "aggregate", "sample_ids.csv")).read() == "kept\n"
     assert os.path.exists(status_csv)
 
 
