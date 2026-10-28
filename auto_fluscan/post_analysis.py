@@ -63,6 +63,19 @@ def collect_results(config, run, isolates, dry_run=False, only_missing=False):
         logging.debug(json.dumps({"event_type": "work_dir_deleted", "work_dir": run['work_dir']}))
 
 
+def merge_vcf_groups(config, dry_run=False):
+    """Run the epiweek VCF group merge when ``submodule_params.vcf_group_merge`` is set."""
+    params = config.get('submodule_params', {}).get('vcf_group_merge')
+    if not params:
+        return
+    if dry_run:
+        logging.info(json.dumps({"event_type": "vcf_group_merge_planned", **params}))
+        return
+    # Imported here so pandas and epiweeks are needed only when the submodule is enabled.
+    from auto_fluscan.submodules import vcf_group_merge
+    vcf_group_merge.merge_vcf_groups(params)
+
+
 def _write_status_csv(run, isolates, status_csv_path):
     run_id = run['run_id']
     output_dir = run['output_dir']

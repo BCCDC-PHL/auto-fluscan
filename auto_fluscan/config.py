@@ -40,6 +40,7 @@ REQUIRED_KEYS = (
     "pipelines",
 )
 REQUIRED_WORKFLOW_KEYS = ("name", "nfflu_summary_dir", "analysis_output_dir", "summary_output_dir")
+REQUIRED_VCF_GROUP_MERGE_KEYS = ("line_list_dir", "vcf_glob", "groups_dir", "output_dir")
 
 
 def load_config(config_path: str) -> dict:
@@ -47,7 +48,7 @@ def load_config(config_path: str) -> dict:
     Load the JSON config from ``config_path``, apply defaults, validate required
     keys, and expand the excluded-runs list.
 
-    :raises KeyError: if a required top-level or workflow key is missing.
+    :raises KeyError: if a required top-level, workflow or enabled submodule key is missing.
     :raises ValueError: if two workflows share a name or output dir, or the
         pipelines lack fluscan-nf or include one with no prepare function.
     """
@@ -60,6 +61,10 @@ def load_config(config_path: str) -> dict:
     missing = [key for key in REQUIRED_KEYS if key not in config]
     missing += [f"workflows[{i}].{key}" for i, workflow in enumerate(config.get('workflows', []))
                 for key in REQUIRED_WORKFLOW_KEYS if key not in workflow]
+    vcf_group_merge = config.get('submodule_params', {}).get('vcf_group_merge')
+    if vcf_group_merge is not None:
+        missing += [f"submodule_params.vcf_group_merge.{key}" for key in REQUIRED_VCF_GROUP_MERGE_KEYS
+                    if not vcf_group_merge.get(key)]
     if missing:
         logging.error(json.dumps({
             "event_type": "config_missing_required_keys",

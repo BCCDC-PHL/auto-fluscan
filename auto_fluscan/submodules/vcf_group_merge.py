@@ -1,0 +1,286 @@
+"""
+Epiweek VCF groups: merge fluscan's per-segment consensus VCFs by subtype and epiweek.
+
+Line-list CSVs (``FastQID``, ``collection_date``, ``subtype``) put each sample in a
+``<subtype>/<year>-epiweek<N>`` group. Each group folder holds symlinks to the
+group's VCFs and a ``sha256.txt`` of them; a group whose hashes changed, or whose
+outputs are missing, is merged again with bcftools into a multi-sample VCF, a
+pooled single-column VCF, and one pooled VCF per segment.
+"""
+
+import argparse
+import glob
+import hashlib
+import json
+import logging
+import os
+import re
+import subprocess
+import tempfile
+import traceback
+from itertools import groupby
+from pathlib import Path
+
+import epiweeks
+import pandas as pd
+
+SEGMENTS = ("PB2", "PB1", "PA", "HA", "NP", "NA", "M", "NS")
+SUBTYPES = ("h1n1", "h3n2", "h5n1")
+SUMMED = ("DP", "AD", "RO", "AO")
+HASH_FILENAME = "sha256.txt"
+
+
+def read_line_lists(line_list_dir):
+    """
+    Return ``{(subtype, label): sorted sample IDs}`` from every ``*.csv`` in ``line_list_dir``.
+
+    Files are read in name order and the last row per ``FastQID`` wins. Rows with
+    a blank or ``NA`` ID or an unparseable date, and subtypes other than H1N1,
+    H3N2 and H5N1, are dropped and logged.
+    """
+    paths = sorted(Path(line_list_dir).glob("*.csv"))
+    if not paths:
+        logging.warning(json.dumps({"event_type": "line_lists_not_found", "line_list_dir": str(line_list_dir)}))
+        return {}
+    columns = ["FastQID", "collection_date", "subtype"]
+    df = pd.concat([pd.read_csv(p, dtype=str, keep_default_na=False, usecols=columns) for p in paths],
+                   ignore_index=True)
+    df = df.apply(lambda column: column.str.strip())
+    df["date"] = pd.to_datetime(df["collection_date"], format="%Y-%m-%d", errors="coerce")
+
+    invalid = df["FastQID"].isin(["", "NA"]) | df["date"].isna()
+    df = df[~invalid]
+    conflicts = df.groupby("FastQID")[["collection_date", "subtype"]].nunique().gt(1).any(axis=1)
+    df = df.drop_duplicates("FastQID", keep="last").assign(subtype=lambda d: d["subtype"].str.lower())
+    excluded = df.loc[~df["subtype"].isin(SUBTYPES), "subtype"].value_counts()
+    df = df[df["subtype"].isin(SUBTYPES)]
+    logging.info(json.dumps({
+        "event_type": "line_lists_read",
+        "line_lists": [p.name for p in paths],
+        "invalid_rows": int(invalid.sum()),
+        "conflicting_ids": sorted(conflicts[conflicts].index),
+        "excluded_subtypes": excluded.to_dict(),
+        "sample_count": len(df),
+    }))
+
+    weeks = df["date"].dt.date.map(epiweeks.Week.fromdate)
+    df = df.assign(year=[w.year for w in weeks], week=[w.week for w in weeks])
+    return {(subtype, f"{year}-epiweek{week}"): sorted(group["FastQID"])
+            for (subtype, year, week), group in df.groupby(["subtype", "year", "week"])}
+
+
+def index_vcfs(vcf_glob):
+    """
+    Return ``{sample: {segment: path}}`` for the ``<sample>__<ref>__<subtype>__<SEGMENT>_*.vcf``
+    files matching ``vcf_glob``.
+
+    :raises ValueError: for a name with no canonical segment, or two files for one sample and segment.
+    """
+    index = {}
+    for match in sorted(glob.glob(vcf_glob, recursive=True)):
+        path = Path(os.path.abspath(match))
+        sample = path.name.split("__")[0]
+        segment = path.name.split("__")[-1].split("_")[0]
+        if segment not in SEGMENTS:
+            raise ValueError(f"No segment in VCF name: {path}")
+        existing = index.setdefault(sample, {}).setdefault(segment, path)
+        if existing != path:
+            raise ValueError(f"Two VCFs for {sample} {segment}: {existing} and {path}")
+    return index
+
+
+def sync_group(group_dir, sample_vcfs):
+    """
+    Point the symlinks in ``group_dir`` at ``sample_vcfs`` and return the ``sha256.txt``
+    text the folder should hold, in ``sha256sum`` format.
+    """
+    wanted = {path.name: path for segments in sample_vcfs.values() for path in segments.values()}
+    group_dir.mkdir(parents=True, exist_ok=True)
+    for link in group_dir.iterdir():
+        if link.is_symlink() and Path(os.readlink(link)) != wanted.get(link.name):
+            link.unlink()
+    for name, target in wanted.items():
+        if not (group_dir / name).is_symlink():
+            (group_dir / name).symlink_to(target)
+    return "".join(f"{hashlib.sha256(wanted[name].read_bytes()).hexdigest()}  {name}\n" for name in sorted(wanted))
+
+
+def _bcftools(*args):
+    """Run bcftools and return its stdout."""
+    return subprocess.run(["bcftools", *map(str, args)], capture_output=True, check=True, text=True).stdout
+
+
+def _contig_lines(path):
+    """Return the ``##contig`` header lines of an uncompressed VCF."""
+    lines = []
+    with open(path) as f:
+        for line in f:
+            if line.startswith("#CHROM"):
+                return lines
+            if line.startswith("##contig"):
+                lines.append(line.rstrip("\n"))
+    return lines
+
+
+def _contig_id(line):
+    return re.search(r"ID=([^,>]+)", line).group(1)
+
+
+def merge_group(label, sample_vcfs, out_dir):
+    """
+    Write ``<label>.vcf.gz``, ``<label>.pooled.vcf.gz`` and ``by_segment/<label>.pooled_<SEGMENT>.vcf.gz``
+    (each with a ``.csi`` index) under ``out_dir`` from ``{sample: {segment: path}}``.
+    """
+    contigs = {segment: {} for segment in SEGMENTS}
+    present = {}
+    for sample, segments in sample_vcfs.items():
+        for segment, path in segments.items():
+            for line in _contig_lines(path):
+                contigs[segment][_contig_id(line)] = line
+                present.setdefault(sample, set()).add(_contig_id(line))
+    # Canonical segment order; bcftools merge would otherwise take the first sample's order.
+    contig_lines = [contigs[s][c] for s in SEGMENTS for c in sorted(contigs[s])]
+
+    (out_dir / "by_segment").mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+        tmp = Path(tmp)
+        concatenated = []
+        for sample in sorted(sample_vcfs):
+            out = tmp / f"{sample}.vcf.gz"
+            _bcftools("concat", "-Oz", "-o", out, *[sample_vcfs[sample][s] for s in SEGMENTS if s in sample_vcfs[sample]])
+            _bcftools("index", "-f", out)
+            concatenated.append(out)
+
+        # bcftools merge needs two or more files; -m none keeps different ALTs at one position on separate rows.
+        unsorted = concatenated[0]
+        if len(concatenated) > 1:
+            unsorted = tmp / "unsorted.vcf.gz"
+            _bcftools("merge", "-m", "none", "-Oz", "-o", unsorted, *concatenated)
+        header = [line for line in _bcftools("view", "-h", unsorted).splitlines() if not line.startswith("##contig")]
+        (tmp / "header.txt").write_text("\n".join(header[:-1] + contig_lines + header[-1:]) + "\n")
+        _bcftools("reheader", "-h", tmp / "header.txt", "-o", tmp / "reheadered.vcf.gz", unsorted)
+        outputs = {f"{label}.vcf.gz": tmp / "merged.vcf.gz", f"{label}.pooled.vcf.gz": tmp / "pooled.vcf.gz"}
+        _bcftools("sort", "-Oz", "-o", tmp / "merged.vcf.gz", tmp / "reheadered.vcf.gz")
+
+        pooled = pool_lines(_bcftools("view", tmp / "merged.vcf.gz").splitlines(), present, label)
+        (tmp / "pooled.vcf").write_text("\n".join(pooled) + "\n")
+        _bcftools("view", "-Oz", "-o", tmp / "pooled.vcf.gz", tmp / "pooled.vcf")
+        _bcftools("index", "-f", tmp / "pooled.vcf.gz")
+
+        for segment in SEGMENTS:
+            if contigs[segment]:
+                out = tmp / f"pooled_{segment}.vcf.gz"
+                _bcftools("view", "-r", ",".join(sorted(contigs[segment])), "-Oz", "-o", out, tmp / "pooled.vcf.gz")
+                outputs[f"by_segment/{label}.pooled_{segment}.vcf.gz"] = out
+
+        for name, path in outputs.items():
+            _bcftools("index", "-f", path)
+            os.replace(f"{path}.csi", out_dir / f"{name}.csi")
+            os.replace(path, out_dir / name)
+
+
+def pool_cell(row, samples, present, carriers_here):
+    """Return one FORMAT cell: GT 1, DP/AD/RO/AO summed, other fields copied from the first carrier."""
+    fmt = row[8].split(":")
+    n_alt = len(row[4].split(","))
+    total = {}
+    first = None
+    for sample, cell in zip(samples, row[9:]):
+        values = dict(zip(fmt, cell.split(":")))
+        if values["GT"] != ".":
+            first = first or values
+            obs = {k: [int(x) for x in values[k].split(",")] for k in SUMMED}
+        elif row[0] in present[sample] and sample not in carriers_here:
+            # A sample carrying a deletion over this position still counts as reference here.
+            obs = {"DP": [1], "AD": [1] + [0] * n_alt, "RO": [1], "AO": [0] * n_alt}
+        else:
+            continue
+        for k, v in obs.items():
+            total[k] = [a + b for a, b in zip(total.get(k, [0] * len(v)), v)]
+    out = {**first, "GT": "1", **{k: ",".join(map(str, v)) for k, v in total.items()}}
+    return ":".join(out[k] for k in fmt)
+
+
+def pool_lines(lines, present, name):
+    """
+    Yield VCF lines with the sample columns replaced by one pooled column called ``name``.
+    ``present`` maps each sample to the contigs it has a VCF for.
+    """
+    rows = (line.rstrip("\n").split("\t") for line in lines)
+    for row in rows:
+        if row[0] == "#CHROM":
+            samples = row[9:]
+            yield "\t".join(row[:9] + [name])
+            break
+        yield "\t".join(row)
+    # Rows sharing CHROM+POS hold different ALTs; a carrier of any of them is not reference.
+    for _, group in groupby(rows, key=lambda r: r[:2]):
+        group = list(group)
+        carriers_here = {s for r in group for s, c in zip(samples, r[9:]) if c.split(":")[0] != "."}
+        for r in group:
+            yield "\t".join(r[:9] + [pool_cell(r, samples, present, carriers_here)])
+
+
+def _outputs_exist(out_dir, label):
+    return all((out_dir / f"{label}{suffix}").exists() for suffix in (".vcf.gz", ".pooled.vcf.gz"))
+
+
+def merge_vcf_groups(params):
+    """
+    Bring every line-list group's folder and merged VCFs up to date. One group's
+    failure is logged and does not stop the others.
+
+    :return: ``<subtype>/<label>`` for each group merged this pass.
+    """
+    groups = read_line_lists(params["line_list_dir"])
+    index = index_vcfs(params["vcf_glob"])
+    groups_dir = Path(params["groups_dir"])
+    output_dir = Path(params["output_dir"])
+
+    merged = []
+    missing_count = 0
+    for (subtype, label), ids in groups.items():
+        found = {i: index[i] for i in ids if i in index}
+        missing = [i for i in ids if i not in index]
+        missing_count += len(missing)
+        if missing:
+            logging.debug(json.dumps({"event_type": "vcf_group_samples_missing", "group": f"{subtype}/{label}", "sample_ids": missing}))
+        if not found:
+            continue
+
+        group_dir = groups_dir / subtype / label
+        hash_path = group_dir / HASH_FILENAME
+        try:
+            hashes = sync_group(group_dir, found)
+            if hash_path.exists() and hash_path.read_text() == hashes and _outputs_exist(output_dir / subtype, label):
+                continue
+            merge_group(label, found, output_dir / subtype)
+            # Written last, so a failed merge is retried next pass.
+            hash_path.write_text(hashes)
+            merged.append(f"{subtype}/{label}")
+            logging.info(json.dumps({"event_type": "vcf_group_merged", "group": f"{subtype}/{label}", "sample_count": len(found)}))
+        except Exception:
+            logging.error(json.dumps({"event_type": "vcf_group_merge_failed", "group": f"{subtype}/{label}", "error": traceback.format_exc()}))
+
+    stale = sorted(str(d.relative_to(groups_dir)) for d in groups_dir.glob("*/*")
+                   if d.is_dir() and (d.parent.name, d.name) not in groups)
+    if stale:
+        logging.warning(json.dumps({"event_type": "vcf_group_stale", "groups": stale}))
+    logging.info(json.dumps({"event_type": "vcf_groups_complete", "group_count": len(groups),
+                             "merged": merged, "samples_without_vcfs": missing_count}))
+    return merged
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Merge fluscan consensus VCFs into subtype and epiweek groups.")
+    parser.add_argument("--line-list-dir", required=True, help="Directory of line-list CSVs (FastQID, collection_date, subtype)")
+    parser.add_argument("--vcf-glob", required=True, help="Glob for fluscan consensus VCFs; ** is recursive")
+    parser.add_argument("--groups-dir", required=True, help="Group folders of VCF symlinks and sha256.txt")
+    parser.add_argument("--output-dir", required=True, help="Merged VCFs, one subfolder per subtype")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    merge_vcf_groups(vars(args))
+
+
+if __name__ == "__main__":
+    main()

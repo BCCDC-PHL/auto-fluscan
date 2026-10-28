@@ -1,5 +1,10 @@
 name: auto-fluscan
 channels:
   - conda-forge
+  - bioconda
 dependencies:
   - python>=3.9
+  # submodules.vcf_group_merge only
+  - bcftools=1.23.1
+  - epiweeks=2.4.0
+  - pandas=3.0.1
