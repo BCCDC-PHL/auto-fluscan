@@ -18,11 +18,11 @@ directory. For each sequencing run in a workflow it:
 4. Copies fluscan's run-level tables into a summary folder and writes a per-isolate
    status CSV.
 
-After every workflow, the optional [epiweek VCF groups](#epiweek-vcf-groups) step
-merges consensus VCFs across runs by subtype and epiweek.
+After every workflow, the optional [VCF groups](#vcf-groups) step merges
+consensus VCFs across runs by subtype, then epiweek or another line-list column.
 
 The core uses the Python standard library only, and the same structured-JSON
-logging as auto-nfflu. The epiweek VCF groups step also needs pandas, epiweeks and
+logging as auto-nfflu. The VCF groups step also needs pandas, epiweeks and
 bcftools (all in `environment.yml`). It needs fluscan-nf v1.1.0 or later, which
 reads the `DB` column.
 
@@ -61,7 +61,8 @@ Copy `config-template.json` and edit the paths.
 | `pipelines[].profile` | Nextflow `-profile`. Default `conda` |
 | `pipelines[].nextflow_version` | Exported as `NXF_VER` |
 | `pipelines[].parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations`, `emit_no_mature_vcf` |
-| `submodule_params.vcf_group_merge` | Optional; its presence turns on [epiweek VCF groups](#epiweek-vcf-groups). All four keys below are required |
+| `submodule_params.vcf_group_merge` | Optional; its presence turns on [VCF groups](#vcf-groups). The four path keys below are required |
+| `submodule_params.vcf_group_merge.group_by` | `epiweek` (default), or a line-list column whose value names the group, e.g. `genotype` |
 | `submodule_params.vcf_group_merge.line_list_dir` | Directory of line-list CSVs |
 | `submodule_params.vcf_group_merge.vcf_glob` | Absolute glob for the VCFs to group (`**` matches any depth), e.g. every workflow's `*/*/nextclade/*_nc_final.vcf` under its summary dir |
 | `submodule_params.vcf_group_merge.groups_dir` | Group folders of VCF symlinks |
@@ -108,28 +109,37 @@ build) fails one run per scan instead of every pending run. A run that fails bef
 with an unreadable run summary, has no output directory yet: it is logged as
 `run_failed` and tried again next scan.
 
-## Epiweek VCF groups
+## VCF groups
 
 `auto_fluscan.submodules.vcf_group_merge` runs once per scan, after every workflow,
 when `submodule_params.vcf_group_merge` is set. A scan that stops at a failed run
 skips it. It also runs by hand:
 
 ```
-python -m auto_fluscan.submodules.vcf_group_merge --line-list-dir DIR --vcf-glob GLOB --groups-dir DIR --output-dir DIR
+python -m auto_fluscan.submodules.vcf_group_merge --line-list-dir DIR --vcf-glob GLOB --groups-dir DIR --output-dir DIR [--group-by COLUMN]
 ```
 
 Line lists are every `*.csv` in `line_list_dir`, with columns `FastQID`,
-`collection_date` (`YYYY-MM-DD`) and `subtype`; other columns are ignored.
+`subtype`, and `collection_date` (`YYYY-MM-DD`) or the `group_by` column; other
+columns are ignored.
 
 - Files are read in name order. When an ID appears more than once, the last row
   wins, so a dated suffix such as `AvianFluA_2026-10-14.csv` lets the newest list
-  win. IDs whose rows disagree on date or subtype are logged.
-- Rows with a blank or `NA` ID, or a date that does not parse, are dropped.
+  win. IDs whose rows disagree on group or subtype are logged.
+- Rows with a blank or `NA` ID, or no group (a date that does not parse, or a
+  blank or `NA` column value), are dropped.
 - Only H1N1, H3N2 and H5N1 (any case) are kept. Partial calls such as `H5` are
   dropped, with counts logged.
 - The epiweek is the CDC (MMWR) week, Sunday to Saturday, from the
   [epiweeks](https://github.com/dralshehri/epiweeks) package. Its year is the
   epiweek's own, so 2021-01-01 is `2020-epiweek53`.
+- With `group_by` set to a column, its value is the label: characters other
+  than letters, digits, `.`, `_` and `-` become `_`, and leading dots are
+  dropped, so `D1.1` stays `D1.1` and `a/b` becomes `a_b`. Groups are
+  `<subtype>/<value>`. Give each grouping its own `groups_dir` and `output_dir`,
+  or the stale-folder check lists the other grouping's folders. A sample whose
+  value changes, such as a Nextclade reclassification, leaves its old group and
+  joins the new one, and both are merged again.
 
 A line-list ID matches a VCF whose name starts `<ID>__`. That is fluscan's cleaned
 `sample_id`, so the IDs must not hold characters fluscan rewrites, such as `_`.
@@ -140,12 +150,14 @@ observation, which is wrong for read-based VCFs. Two matches for one sample and
 segment, such as a sample analysed in two runs, stop the step with an error naming
 both files.
 
+`<label>` is `<year>-epiweek<N>`, or the cleaned column value:
+
 ```
-<groups_dir>/<subtype>/<year>-epiweek<N>/<VCF name> -> matched VCF
-<groups_dir>/<subtype>/<year>-epiweek<N>/sha256.txt                    # shasum -a 256 -c sha256.txt checks it
-<output_dir>/<subtype>/<year>-epiweek<N>.vcf.gz                        # one column per sample
-<output_dir>/<subtype>/<year>-epiweek<N>.pooled.vcf.gz                 # one column named <year>-epiweek<N>
-<output_dir>/<subtype>/by_segment/<year>-epiweek<N>.pooled_<SEGMENT>.vcf.gz
+<groups_dir>/<subtype>/<label>/<VCF name> -> matched VCF
+<groups_dir>/<subtype>/<label>/sha256.txt                    # shasum -a 256 -c sha256.txt checks it
+<output_dir>/<subtype>/<label>.vcf.gz                        # one column per sample
+<output_dir>/<subtype>/<label>.pooled.vcf.gz                 # one column named <label>
+<output_dir>/<subtype>/by_segment/<label>.pooled_<SEGMENT>.vcf.gz
 ```
 
 Each output has a `.csi` index. Each pass relinks every group folder to its VCFs
@@ -217,7 +229,7 @@ relative path (for example `aggregate/sample_ids.csv`,
 | `analysis.py` | Prepare, build and run each pipeline's `nextflow run` command |
 | `post_analysis.py` | Collect fluscan tables, write the status CSV, start the VCF group merge |
 | `parsers.py` | CSV helpers |
-| `submodules/vcf_group_merge.py` | Epiweek VCF groups |
+| `submodules/vcf_group_merge.py` | VCF groups |
 
 ## Tests
 

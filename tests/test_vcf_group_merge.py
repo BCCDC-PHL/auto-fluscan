@@ -87,6 +87,21 @@ def test_read_line_lists(tmp_path, caplog):
     assert event["excluded_subtypes"] == {"h5": 1}
 
 
+def test_read_line_lists_by_column(tmp_path, caplog):
+    caplog.set_level("INFO")
+    (tmp_path / "list.csv").write_text(
+        "FastQID,subtype,genotype\nS1,H5N1,D1.1\nS2,H5N1,B3.13\nS3,H5N1,D1.1\n"
+        "S4,H5N1,NA\nS5,H5N1,\nS6,H5N1,a/b\nS7,H5N1,..\n")
+
+    assert vgm.read_line_lists(tmp_path, "genotype") == {
+        ("h5n1", "B3.13"): ["S2"],
+        ("h5n1", "D1.1"): ["S1", "S3"],
+        ("h5n1", "a_b"): ["S6"],
+    }
+    event = json.loads(next(r.message for r in caplog.records if "line_lists_read" in r.message))
+    assert event["invalid_rows"] == 3
+
+
 def test_index_vcfs(tmp_path):
     (tmp_path / "S1__refHA__H1N1__HA_nc_final.vcf").touch()
     (tmp_path / "S1__refM__H1N1__M_paf_final.vcf").touch()

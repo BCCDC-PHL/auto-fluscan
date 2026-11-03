@@ -1,11 +1,12 @@
 """
-Epiweek VCF groups: merge fluscan's per-segment consensus VCFs by subtype and epiweek.
+VCF groups: merge fluscan's per-segment consensus VCFs by subtype, then epiweek or a line-list column.
 
-Line-list CSVs (``FastQID``, ``collection_date``, ``subtype``) put each sample in a
-``<subtype>/<year>-epiweek<N>`` group. Each group folder holds symlinks to the
-group's VCFs and a ``sha256.txt`` of them; a group whose hashes changed, or whose
-outputs are missing, is merged again with bcftools into a multi-sample VCF, a
-pooled single-column VCF, and one pooled VCF per segment.
+Line-list CSVs (``FastQID``, ``subtype`` and ``collection_date`` or the chosen column)
+put each sample in a ``<subtype>/<year>-epiweek<N>`` or ``<subtype>/<value>`` group.
+Each group folder holds symlinks to the group's VCFs and a ``sha256.txt`` of them;
+a group whose hashes changed, or whose outputs are missing, is merged again with
+bcftools into a multi-sample VCF, a pooled single-column VCF, and one pooled VCF
+per segment.
 """
 
 import argparse
@@ -30,27 +31,37 @@ SUMMED = ("DP", "AD", "RO", "AO")
 HASH_FILENAME = "sha256.txt"
 
 
-def read_line_lists(line_list_dir):
+def read_line_lists(line_list_dir, group_by="epiweek"):
     """
     Return ``{(subtype, label): sorted sample IDs}`` from every ``*.csv`` in ``line_list_dir``.
 
-    Files are read in name order and the last row per ``FastQID`` wins. Rows with
-    a blank or ``NA`` ID or an unparseable date, and subtypes other than H1N1,
-    H3N2 and H5N1, are dropped and logged.
+    ``group_by`` is ``epiweek`` (the CDC epiweek of ``collection_date``) or a column
+    whose cleaned value is the label. Files are read in name order and the last row
+    per ``FastQID`` wins. Rows with a blank or ``NA`` ID or no group, and subtypes
+    other than H1N1, H3N2 and H5N1, are dropped and logged.
     """
     paths = sorted(Path(line_list_dir).glob("*.csv"))
     if not paths:
         logging.warning(json.dumps({"event_type": "line_lists_not_found", "line_list_dir": str(line_list_dir)}))
         return {}
-    columns = ["FastQID", "collection_date", "subtype"]
+    column = "collection_date" if group_by == "epiweek" else group_by
+    columns = ["FastQID", "subtype", column]
     df = pd.concat([pd.read_csv(p, dtype=str, keep_default_na=False, usecols=columns) for p in paths],
                    ignore_index=True)
-    df = df.apply(lambda column: column.str.strip())
-    df["date"] = pd.to_datetime(df["collection_date"], format="%Y-%m-%d", errors="coerce")
+    df = df.apply(lambda c: c.str.strip())
+    if group_by == "epiweek":
+        dates = pd.to_datetime(df[column], format="%Y-%m-%d", errors="coerce")
+        df["key"] = dates.dt.date.map(epiweeks.Week.fromdate, na_action="ignore")
+        label = lambda week: f"{week.year}-epiweek{week.week}"
+    else:
+        # The value becomes a folder and file name.
+        safe = df[column].str.replace(r"[^A-Za-z0-9._-]", "_", regex=True).str.lstrip(".")
+        df["key"] = safe.where(~df[column].isin(["", "NA"]) & safe.ne(""))
+        label = str
 
-    invalid = df["FastQID"].isin(["", "NA"]) | df["date"].isna()
+    invalid = df["FastQID"].isin(["", "NA"]) | df["key"].isna()
     df = df[~invalid]
-    conflicts = df.groupby("FastQID")[["collection_date", "subtype"]].nunique().gt(1).any(axis=1)
+    conflicts = df.groupby("FastQID")[[column, "subtype"]].nunique().gt(1).any(axis=1)
     df = df.drop_duplicates("FastQID", keep="last").assign(subtype=lambda d: d["subtype"].str.lower())
     excluded = df.loc[~df["subtype"].isin(SUBTYPES), "subtype"].value_counts()
     df = df[df["subtype"].isin(SUBTYPES)]
@@ -63,10 +74,8 @@ def read_line_lists(line_list_dir):
         "sample_count": len(df),
     }))
 
-    weeks = df["date"].dt.date.map(epiweeks.Week.fromdate)
-    df = df.assign(year=[w.year for w in weeks], week=[w.week for w in weeks])
-    return {(subtype, f"{year}-epiweek{week}"): sorted(group["FastQID"])
-            for (subtype, year, week), group in df.groupby(["subtype", "year", "week"])}
+    return {(subtype, label(key)): sorted(group["FastQID"])
+            for (subtype, key), group in df.groupby(["subtype", "key"])}
 
 
 def index_vcfs(vcf_glob):
@@ -232,7 +241,7 @@ def merge_vcf_groups(params):
 
     :return: ``<subtype>/<label>`` for each group merged this pass.
     """
-    groups = read_line_lists(params["line_list_dir"])
+    groups = read_line_lists(params["line_list_dir"], params.get("group_by", "epiweek"))
     index = index_vcfs(params["vcf_glob"])
     groups_dir = Path(params["groups_dir"])
     output_dir = Path(params["output_dir"])
@@ -272,8 +281,9 @@ def merge_vcf_groups(params):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Merge fluscan consensus VCFs into subtype and epiweek groups.")
-    parser.add_argument("--line-list-dir", required=True, help="Directory of line-list CSVs (FastQID, collection_date, subtype)")
+    parser = argparse.ArgumentParser(description="Merge fluscan consensus VCFs into subtype and epiweek (or column) groups.")
+    parser.add_argument("--line-list-dir", required=True, help="Directory of line-list CSVs (FastQID, subtype, collection_date or the --group-by column)")
+    parser.add_argument("--group-by", default="epiweek", help="epiweek, or a line-list column whose value names the group")
     parser.add_argument("--vcf-glob", required=True, help="Glob for fluscan consensus VCFs; ** is recursive")
     parser.add_argument("--groups-dir", required=True, help="Group folders of VCF symlinks and sha256.txt")
     parser.add_argument("--output-dir", required=True, help="Merged VCFs, one subfolder per subtype")

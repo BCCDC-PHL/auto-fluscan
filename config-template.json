@@ -52,6 +52,7 @@
     "submodule_params": {
         "vcf_group_merge": {
             "line_list_dir": "/path/to/line_lists",
+            "group_by": "epiweek",
             "vcf_glob": "/path/to/fluscan/*/summary/*/*/nextclade/*_nc_final.vcf",
             "groups_dir": "/path/to/vcf_groups/groups",
             "output_dir": "/path/to/vcf_groups/merged_vcfs"
