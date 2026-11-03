@@ -146,9 +146,13 @@ A line-list ID matches a VCF whose name starts `<ID>__`. That is fluscan's clean
 
 `vcf_glob` must match consensus-derived VCFs (`*_nc_final.vcf` or
 `*_paf_final.vcf`). Pooling counts a sample without the variant as one reference
-observation, which is wrong for read-based VCFs. Two matches for one sample and
-segment, such as a sample analysed in two runs, stop the step with an error naming
-both files.
+observation, which is wrong for read-based VCFs.
+
+When two matches share a sample and segment, such as a sample analysed in two runs,
+the file with the newest mtime is used and the others are logged as
+`vcf_duplicates_passed_over`. The choice is per segment, so if a rerun produced only
+some segments, the sample's other segments still come from the older run. Copying an
+old run's files again gives them a new mtime, so they can win.
 
 `<label>` is `<year>-epiweek<N>`, or the cleaned column value:
 
@@ -164,7 +168,8 @@ Each output has a `.csi` index. Each pass relinks every group folder to its VCFs
 and hashes them. A group is merged again when the hashes differ from
 `sha256.txt`, or when its merged or pooled VCF is missing. `sha256.txt` is written
 only after a merge succeeds, so a failed group is retried next pass, and one
-group's failure does not stop the others. Group folders that drop out of the line
+group's failure does not stop the others. A merge removes the per-segment VCF of any
+segment the group no longer has. Group folders that drop out of the line
 lists are logged as `vcf_group_stale` and left in place. Samples with no VCF are
 counted in `vcf_groups_complete`. A group with no VCFs at all gets no folder.
 

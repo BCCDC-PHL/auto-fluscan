@@ -81,20 +81,26 @@ def read_line_lists(line_list_dir, group_by="epiweek"):
 def index_vcfs(vcf_glob):
     """
     Return ``{sample: {segment: path}}`` for the ``<sample>__<ref>__<subtype>__<SEGMENT>_*.vcf``
-    files matching ``vcf_glob``.
+    files matching ``vcf_glob``. Of several files for one sample and segment, the newest
+    by mtime is kept and the others are logged.
 
-    :raises ValueError: for a name with no canonical segment, or two files for one sample and segment.
+    :raises ValueError: for a name with no canonical segment.
     """
     index = {}
-    for match in sorted(glob.glob(vcf_glob, recursive=True)):
+    passed_over = []
+    for match in sorted(set(glob.glob(vcf_glob, recursive=True))):
         path = Path(os.path.abspath(match))
         sample = path.name.split("__")[0]
         segment = path.name.split("__")[-1].split("_")[0]
         if segment not in SEGMENTS:
             raise ValueError(f"No segment in VCF name: {path}")
-        existing = index.setdefault(sample, {}).setdefault(segment, path)
-        if existing != path:
-            raise ValueError(f"Two VCFs for {sample} {segment}: {existing} and {path}")
+        segments = index.setdefault(sample, {})
+        if segment in segments:
+            older, path = sorted((segments[segment], path), key=lambda p: p.stat().st_mtime)
+            passed_over.append(str(older))
+        segments[segment] = path
+    if passed_over:
+        logging.warning(json.dumps({"event_type": "vcf_duplicates_passed_over", "paths": sorted(passed_over)}))
     return index
 
 
@@ -186,6 +192,12 @@ def merge_group(label, sample_vcfs, out_dir):
             _bcftools("index", "-f", path)
             os.replace(f"{path}.csi", out_dir / f"{name}.csi")
             os.replace(path, out_dir / name)
+
+    # A segment the group no longer has would otherwise keep its old file.
+    for segment in SEGMENTS:
+        if not contigs[segment]:
+            for suffix in ("", ".csi"):
+                (out_dir / "by_segment" / f"{label}.pooled_{segment}.vcf.gz{suffix}").unlink(missing_ok=True)
 
 
 def pool_cell(row, samples, present, carriers_here):
