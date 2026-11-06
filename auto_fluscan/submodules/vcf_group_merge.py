@@ -2,11 +2,11 @@
 VCF groups: merge fluscan's per-segment consensus VCFs by subtype, then epiweek or a line-list column.
 
 Line-list CSVs (``FastQID``, ``subtype`` and ``collection_date`` or the chosen column)
-put each sample in a ``<subtype>/<year>-epiweek<N>`` or ``<subtype>/<value>`` group.
+put each sample in a ``<subtype>/<year>-epiweek<NN>`` or ``<subtype>/<value>`` group.
 Each group folder holds symlinks to the group's VCFs and a ``sha256.txt`` of them;
 a group whose hashes changed, or whose outputs are missing, is merged again with
 bcftools into a multi-sample VCF, a pooled single-column VCF, and one pooled VCF
-per segment.
+per segment. A group left with no VCFs has its folder and outputs deleted.
 """
 
 import argparse
@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import traceback
@@ -31,14 +32,20 @@ SUMMED = ("DP", "AD", "RO", "AO")
 HASH_FILENAME = "sha256.txt"
 
 
+def clean_sample_id(name):
+    """Return the ID that fluscan-nf's ``clean_sample_id`` gives ``name``; VCF names start with it."""
+    name = re.sub(r"_consensus$", "", name, flags=re.IGNORECASE).replace("_", "-")
+    return re.sub(r"^\d{2}-\d+(?:-IP\d+)?-+", "", name)
+
+
 def read_line_lists(line_list_dir, group_by="epiweek"):
     """
     Return ``{(subtype, label): sorted sample IDs}`` from every ``*.csv`` in ``line_list_dir``.
 
     ``group_by`` is ``epiweek`` (the CDC epiweek of ``collection_date``) or a column
     whose cleaned value is the label. Files are read in name order and the last row
-    per ``FastQID`` wins. Rows with a blank or ``NA`` ID or no group, and subtypes
-    other than H1N1, H3N2 and H5N1, are dropped and logged.
+    per cleaned ``FastQID`` wins. Rows with a blank or ``NA`` ID or no group, and
+    subtypes other than H1N1, H3N2 and H5N1, are dropped and logged.
     """
     paths = sorted(Path(line_list_dir).glob("*.csv"))
     if not paths:
@@ -49,10 +56,12 @@ def read_line_lists(line_list_dir, group_by="epiweek"):
     df = pd.concat([pd.read_csv(p, dtype=str, keep_default_na=False, usecols=columns) for p in paths],
                    ignore_index=True)
     df = df.apply(lambda c: c.str.strip())
+    df["FastQID"] = df["FastQID"].map(clean_sample_id)
+    df["subtype"] = df["subtype"].str.lower()
     if group_by == "epiweek":
         dates = pd.to_datetime(df[column], format="%Y-%m-%d", errors="coerce")
         df["key"] = dates.dt.date.map(epiweeks.Week.fromdate, na_action="ignore")
-        label = lambda week: f"{week.year}-epiweek{week.week}"
+        label = lambda week: f"{week.year}-epiweek{week.week:02d}"
     else:
         # The value becomes a folder and file name.
         safe = df[column].str.replace(r"[^A-Za-z0-9._-]", "_", regex=True).str.lstrip(".")
@@ -62,7 +71,7 @@ def read_line_lists(line_list_dir, group_by="epiweek"):
     invalid = df["FastQID"].isin(["", "NA"]) | df["key"].isna()
     df = df[~invalid]
     conflicts = df.groupby("FastQID")[[column, "subtype"]].nunique().gt(1).any(axis=1)
-    df = df.drop_duplicates("FastQID", keep="last").assign(subtype=lambda d: d["subtype"].str.lower())
+    df = df.drop_duplicates("FastQID", keep="last")
     excluded = df.loc[~df["subtype"].isin(SUBTYPES), "subtype"].value_counts()
     df = df[df["subtype"].isin(SUBTYPES)]
     logging.info(json.dumps({
@@ -122,7 +131,10 @@ def sync_group(group_dir, sample_vcfs):
 
 def _bcftools(*args):
     """Run bcftools and return its stdout."""
-    return subprocess.run(["bcftools", *map(str, args)], capture_output=True, check=True, text=True).stdout
+    result = subprocess.run(["bcftools", *map(str, args)], capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(f"bcftools {args[0]} failed: {result.stderr.strip()}")
+    return result.stdout
 
 
 def _contig_lines(path):
@@ -157,7 +169,8 @@ def merge_group(label, sample_vcfs, out_dir):
     contig_lines = [contigs[s][c] for s in SEGMENTS for c in sorted(contigs[s])]
 
     (out_dir / "by_segment").mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+    # Hidden, so globs over the output folder skip the partial files.
+    with tempfile.TemporaryDirectory(dir=out_dir, prefix=".merge-") as tmp:
         tmp = Path(tmp)
         concatenated = []
         for sample in sorted(sample_vcfs):
@@ -188,8 +201,10 @@ def merge_group(label, sample_vcfs, out_dir):
                 _bcftools("view", "-r", ",".join(sorted(contigs[segment])), "-Oz", "-o", out, tmp / "pooled.vcf.gz")
                 outputs[f"by_segment/{label}.pooled_{segment}.vcf.gz"] = out
 
-        for name, path in outputs.items():
+        # Index everything first, so a bcftools failure leaves the old outputs whole.
+        for path in outputs.values():
             _bcftools("index", "-f", path)
+        for name, path in outputs.items():
             os.replace(f"{path}.csi", out_dir / f"{name}.csi")
             os.replace(path, out_dir / name)
 
@@ -242,14 +257,19 @@ def pool_lines(lines, present, name):
             yield "\t".join(r[:9] + [pool_cell(r, samples, present, carriers_here)])
 
 
-def _outputs_exist(out_dir, label):
-    return all((out_dir / f"{label}{suffix}").exists() for suffix in (".vcf.gz", ".pooled.vcf.gz"))
+def _output_paths(out_dir, label, segments=SEGMENTS):
+    """Return a group's output VCFs and their indexes, with per-segment VCFs for ``segments``."""
+    vcfs = [out_dir / f"{label}.vcf.gz", out_dir / f"{label}.pooled.vcf.gz"]
+    vcfs += [out_dir / "by_segment" / f"{label}.pooled_{segment}.vcf.gz" for segment in segments]
+    return vcfs + [Path(f"{vcf}.csi") for vcf in vcfs]
 
 
 def merge_vcf_groups(params):
     """
-    Bring every line-list group's folder and merged VCFs up to date. One group's
-    failure is logged and does not stop the others.
+    Bring every line-list group's folder and merged VCFs up to date, and delete the
+    folder and outputs of any group left with no VCFs. One group's failure is logged
+    and does not stop the others. Nothing is deleted on a pass where no group has
+    VCFs, which points to a missing line list or VCF path rather than emptied groups.
 
     :return: ``<subtype>/<label>`` for each group merged this pass.
     """
@@ -259,6 +279,7 @@ def merge_vcf_groups(params):
     output_dir = Path(params["output_dir"])
 
     merged = []
+    active = set()
     missing_count = 0
     for (subtype, label), ids in groups.items():
         found = {i: index[i] for i in ids if i in index}
@@ -268,12 +289,15 @@ def merge_vcf_groups(params):
             logging.debug(json.dumps({"event_type": "vcf_group_samples_missing", "group": f"{subtype}/{label}", "sample_ids": missing}))
         if not found:
             continue
+        active.add((subtype, label))
 
         group_dir = groups_dir / subtype / label
         hash_path = group_dir / HASH_FILENAME
+        segments = {segment for sample in found.values() for segment in sample}
         try:
             hashes = sync_group(group_dir, found)
-            if hash_path.exists() and hash_path.read_text() == hashes and _outputs_exist(output_dir / subtype, label):
+            if (hash_path.exists() and hash_path.read_text() == hashes
+                    and all(p.exists() for p in _output_paths(output_dir / subtype, label, segments))):
                 continue
             merge_group(label, found, output_dir / subtype)
             # Written last, so a failed merge is retried next pass.
@@ -283,10 +307,13 @@ def merge_vcf_groups(params):
         except Exception:
             logging.error(json.dumps({"event_type": "vcf_group_merge_failed", "group": f"{subtype}/{label}", "error": traceback.format_exc()}))
 
-    stale = sorted(str(d.relative_to(groups_dir)) for d in groups_dir.glob("*/*")
-                   if d.is_dir() and (d.parent.name, d.name) not in groups)
-    if stale:
-        logging.warning(json.dumps({"event_type": "vcf_group_stale", "groups": stale}))
+    emptied = [d for d in sorted(groups_dir.glob("*/*")) if d.is_dir() and (d.parent.name, d.name) not in active]
+    if active and emptied:
+        for group_dir in emptied:
+            for path in _output_paths(output_dir / group_dir.parent.name, group_dir.name):
+                path.unlink(missing_ok=True)
+            shutil.rmtree(group_dir)
+        logging.warning(json.dumps({"event_type": "vcf_group_removed", "groups": [str(d.relative_to(groups_dir)) for d in emptied]}))
     logging.info(json.dumps({"event_type": "vcf_groups_complete", "group_count": len(groups),
                              "merged": merged, "samples_without_vcfs": missing_count}))
     return merged

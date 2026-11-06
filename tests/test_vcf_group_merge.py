@@ -177,7 +177,7 @@ def _records(path, fields):
 
 @pytest.mark.skipif(shutil.which("bcftools") is None, reason="needs bcftools")
 def test_merge_vcf_groups(tmp_path, groups):
-    week9, week10 = "h1n1/2026-epiweek9", "h1n1/2026-epiweek10"
+    week9, week10 = "h1n1/2026-epiweek09", "h1n1/2026-epiweek10"
     assert vgm.merge_vcf_groups(groups) == [week9, week10]
 
     group_dir = tmp_path / "groups" / week9
@@ -187,14 +187,14 @@ def test_merge_vcf_groups(tmp_path, groups):
     assert check.returncode == 0, check.stdout
 
     out = tmp_path / "merged_vcfs" / "h1n1"
-    merged = out / "2026-epiweek9.vcf.gz"
+    merged = out / "2026-epiweek09.vcf.gz"
     assert _records(merged, "%CHROM\n") == ["refHA", "refHA", "refNA", "refNA"]
     # S1 has no HA, so the HA rows count S2 and S3 only; all three have NA.
-    assert _records(out / "2026-epiweek9.pooled.vcf.gz", "%CHROM:%POS [%GT %DP %AD %RO %AO]\n") == [
+    assert _records(out / "2026-epiweek09.pooled.vcf.gz", "%CHROM:%POS [%GT %DP %AD %RO %AO]\n") == [
         "refHA:10 1 2 1,1 1 1", "refHA:20 1 2 1,1 1 1", "refNA:5 1 3 0,3 0 3", "refNA:8 1 3 2,1 2 1",
     ]
-    assert _records(out / "by_segment" / "2026-epiweek9.pooled_NA.vcf.gz", "%CHROM:%POS\n") == ["refNA:5", "refNA:8"]
-    assert (out / "by_segment" / "2026-epiweek9.pooled_HA.vcf.gz.csi").exists()
+    assert _records(out / "by_segment" / "2026-epiweek09.pooled_NA.vcf.gz", "%CHROM:%POS\n") == ["refNA:5", "refNA:8"]
+    assert (out / "by_segment" / "2026-epiweek09.pooled_HA.vcf.gz.csi").exists()
 
     mtime = merged.stat().st_mtime_ns
     assert vgm.merge_vcf_groups(groups) == []
@@ -212,7 +212,7 @@ def test_merge_vcf_groups(tmp_path, groups):
 def test_rerun_vcf_replaces_older(tmp_path, groups):
     groups = {**groups, "vcf_glob": str(tmp_path / "vcfs" / "**" / "*_nc_final.vcf")}
     vgm.merge_vcf_groups(groups)
-    week9 = tmp_path / "merged_vcfs" / "h1n1" / "2026-epiweek9.vcf.gz"
+    week9 = tmp_path / "merged_vcfs" / "h1n1" / "2026-epiweek09.vcf.gz"
     mtime = week9.stat().st_mtime_ns
 
     (tmp_path / "vcfs" / "rerun").mkdir()
@@ -236,7 +236,7 @@ def test_lost_segment_output_removed(tmp_path, groups):
     assert vgm.merge_vcf_groups(groups) == ["h1n1/2026-epiweek10"]
     assert not stale.exists() and not (by_segment / f"{stale.name}.csi").exists()
     assert (by_segment / "2026-epiweek10.pooled_HA.vcf.gz").exists()
-    assert (by_segment / "2026-epiweek9.pooled_NA.vcf.gz").exists()
+    assert (by_segment / "2026-epiweek09.pooled_NA.vcf.gz").exists()
 
 
 @pytest.mark.skipif(shutil.which("bcftools") is None, reason="needs bcftools")
@@ -247,10 +247,108 @@ def test_failed_merge_is_retried(tmp_path, groups, monkeypatch, caplog):
     monkeypatch.setattr(vgm, "merge_group", fail)
     assert vgm.merge_vcf_groups(groups) == []
     assert "vcf_group_merge_failed" in caplog.text
-    assert not (tmp_path / "groups" / "h1n1" / "2026-epiweek9" / "sha256.txt").exists()
+    assert not (tmp_path / "groups" / "h1n1" / "2026-epiweek09" / "sha256.txt").exists()
 
     monkeypatch.undo()
-    assert vgm.merge_vcf_groups(groups) == ["h1n1/2026-epiweek9", "h1n1/2026-epiweek10"]
+    assert vgm.merge_vcf_groups(groups) == ["h1n1/2026-epiweek09", "h1n1/2026-epiweek10"]
+
+
+@pytest.mark.skipif(shutil.which("bcftools") is None, reason="needs bcftools")
+def test_emptied_group_outputs_removed(tmp_path, groups):
+    out = tmp_path / "merged_vcfs" / "h1n1"
+    vgm.merge_vcf_groups(groups)
+    assert list(out.glob("2026-epiweek10*"))
+
+    # S4, week 10's only sample, moves to week 9.
+    _line_list(tmp_path / "line_lists" / "b.csv", [("S4", "2026-03-05", "H1N1")])
+    assert vgm.merge_vcf_groups(groups) == ["h1n1/2026-epiweek09"]
+    assert not list(out.rglob("2026-epiweek10*"))
+    assert not (tmp_path / "groups" / "h1n1" / "2026-epiweek10").exists()
+    assert "S4" in subprocess.run(["bcftools", "query", "-l", str(out / "2026-epiweek09.vcf.gz")],
+                                  capture_output=True, check=True, text=True).stdout
+
+
+@pytest.mark.skipif(shutil.which("bcftools") is None, reason="needs bcftools")
+def test_listed_group_without_vcfs_removed(tmp_path, groups):
+    out = tmp_path / "merged_vcfs" / "h1n1"
+    vgm.merge_vcf_groups(groups)
+    assert (tmp_path / "groups" / "h1n1" / "2026-epiweek10").is_dir()
+
+    s4_vcf = tmp_path / "vcfs" / "S4__refHA__H1N1__HA_nc_final.vcf"
+    content = s4_vcf.read_text()
+    s4_vcf.unlink()
+    assert vgm.merge_vcf_groups(groups) == []
+    assert not list(out.rglob("2026-epiweek10*"))
+    assert not (tmp_path / "groups" / "h1n1" / "2026-epiweek10").exists()
+
+    s4_vcf.write_text(content)
+    assert vgm.merge_vcf_groups(groups) == ["h1n1/2026-epiweek10"]
+    assert (out / "2026-epiweek10.pooled.vcf.gz").exists()
+
+
+@pytest.mark.skipif(shutil.which("bcftools") is None, reason="needs bcftools")
+@pytest.mark.parametrize("change", ["line_lists", "vcfs"])
+def test_nothing_removed_when_no_group_has_vcfs(tmp_path, groups, change):
+    vgm.merge_vcf_groups(groups)
+    before = sorted((tmp_path / "merged_vcfs").rglob("*"))
+    if change == "line_lists":
+        (tmp_path / "line_lists" / "a.csv").unlink()
+    else:
+        groups = {**groups, "vcf_glob": str(tmp_path / "unmounted" / "*.vcf")}
+    assert vgm.merge_vcf_groups(groups) == []
+    assert sorted((tmp_path / "merged_vcfs").rglob("*")) == before
+    assert (tmp_path / "groups" / "h1n1" / "2026-epiweek09" / "sha256.txt").exists()
+
+
+@pytest.mark.skipif(shutil.which("bcftools") is None, reason="needs bcftools")
+@pytest.mark.parametrize("name", ["by_segment/2026-epiweek10.pooled_HA.vcf.gz", "2026-epiweek10.pooled.vcf.gz.csi"])
+def test_missing_output_is_rebuilt(tmp_path, groups, name):
+    vgm.merge_vcf_groups(groups)
+    path = tmp_path / "merged_vcfs" / "h1n1" / name
+    path.unlink()
+    assert vgm.merge_vcf_groups(groups) == ["h1n1/2026-epiweek10"]
+    assert path.exists()
+    assert vgm.merge_vcf_groups(groups) == []
+
+
+@pytest.mark.parametrize("name, cleaned", [
+    ("25-7015--WLH25-1607", "WLH25-1607"),
+    ("24-1234-IP7-SAMPLE-A", "SAMPLE-A"),
+    ("S_1_consensus", "S-1"),
+    ("R3530049011-2015-4-B11", "R3530049011-2015-4-B11"),
+])
+def test_clean_sample_id(name, cleaned):
+    assert vgm.clean_sample_id(name) == cleaned
+
+
+def test_read_line_lists_matches_cleaned_ids(tmp_path, caplog):
+    caplog.set_level("INFO")
+    _line_list(tmp_path / "a.csv", [("25-7015--S1", "2026-03-02", "H1N1"), ("S2", "2026-03-02", "H1N1")])
+    _line_list(tmp_path / "b.csv", [("S2", "2026-03-02", "h1n1")])
+    assert vgm.read_line_lists(tmp_path) == {("h1n1", "2026-epiweek09"): ["S1", "S2"]}
+    event = json.loads(next(r.message for r in caplog.records if "line_lists_read" in r.message))
+    assert event["conflicting_ids"] == []
+
+
+@pytest.mark.skipif(shutil.which("bcftools") is None, reason="needs bcftools")
+def test_failed_index_keeps_old_outputs_and_logs_stderr(tmp_path, groups, monkeypatch, caplog):
+    vgm.merge_vcf_groups(groups)
+    out = tmp_path / "merged_vcfs" / "h1n1"
+    before = {p: p.stat().st_mtime_ns for p in out.rglob("2026-epiweek10*")}
+    _vcf(tmp_path / "vcfs", "S4", "HA", [10, 30])
+
+    bcftools = vgm._bcftools
+    # by_segment outputs are indexed last, after the pooled VCF is complete.
+    def fail_on_segment_index(*args):
+        if args[0] == "index" and "pooled_" in str(args[-1]):
+            return bcftools("index", tmp_path / "no_such_file.vcf.gz")
+        return bcftools(*args)
+
+    monkeypatch.setattr(vgm, "_bcftools", fail_on_segment_index)
+    assert vgm.merge_vcf_groups(groups) == []
+    assert "bcftools index failed" in caplog.text and "no_such_file" in caplog.text
+    assert {p: p.stat().st_mtime_ns for p in out.rglob("2026-epiweek10*")} == before
+    assert not list(out.glob(".merge-*"))
 
 
 def test_dry_run_merges_nothing(tmp_path, monkeypatch, caplog):

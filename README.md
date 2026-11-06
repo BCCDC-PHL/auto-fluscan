@@ -136,13 +136,16 @@ columns are ignored.
 - With `group_by` set to a column, its value is the label: characters other
   than letters, digits, `.`, `_` and `-` become `_`, and leading dots are
   dropped, so `D1.1` stays `D1.1` and `a/b` becomes `a_b`. Groups are
-  `<subtype>/<value>`. Give each grouping its own `groups_dir` and `output_dir`,
-  or the stale-folder check lists the other grouping's folders. A sample whose
-  value changes, such as a Nextclade reclassification, leaves its old group and
-  joins the new one, and both are merged again.
+  `<subtype>/<value>`. Each grouping must have its own `groups_dir` and
+  `output_dir`: folders of another grouping count as emptied groups and are
+  deleted. A sample whose value changes, such as a Nextclade reclassification,
+  leaves its old group and joins the new one. Both are merged again, or the old
+  group is deleted if that leaves it with no VCFs.
 
-A line-list ID matches a VCF whose name starts `<ID>__`. That is fluscan's cleaned
-`sample_id`, so the IDs must not hold characters fluscan rewrites, such as `_`.
+Line-list IDs get the same cleaning as fluscan's `sample_id`: a trailing
+`_consensus` is dropped, `_` becomes `-`, and a partner prefix is stripped, so
+`25-7015--WLH25-1607` becomes `WLH25-1607`. A cleaned ID matches a VCF whose name
+starts `<ID>__`.
 
 `vcf_glob` must match consensus-derived VCFs (`*_nc_final.vcf` or
 `*_paf_final.vcf`). Pooling counts a sample without the variant as one reference
@@ -154,7 +157,8 @@ the file with the newest mtime is used and the others are logged as
 some segments, the sample's other segments still come from the older run. Copying an
 old run's files again gives them a new mtime, so they can win.
 
-`<label>` is `<year>-epiweek<N>`, or the cleaned column value:
+`<label>` is `<year>-epiweek<NN>`, zero-padded so names sort in week order, or the
+cleaned column value:
 
 ```
 <groups_dir>/<subtype>/<label>/<VCF name> -> matched VCF
@@ -166,12 +170,17 @@ old run's files again gives them a new mtime, so they can win.
 
 Each output has a `.csi` index. Each pass relinks every group folder to its VCFs
 and hashes them. A group is merged again when the hashes differ from
-`sha256.txt`, or when its merged or pooled VCF is missing. `sha256.txt` is written
-only after a merge succeeds, so a failed group is retried next pass, and one
+`sha256.txt`, or when any of its outputs or indexes is missing. `sha256.txt` is
+written only after a merge succeeds, so a failed group is retried next pass, and one
 group's failure does not stop the others. A merge removes the per-segment VCF of any
-segment the group no longer has. Group folders that drop out of the line
-lists are logged as `vcf_group_stale` and left in place. Samples with no VCF are
-counted in `vcf_groups_complete`. A group with no VCFs at all gets no folder.
+segment the group no longer has. New outputs are built in a hidden `.merge-*` folder
+beside the final files and moved into place once all are indexed. Samples with no
+VCF are counted in `vcf_groups_complete`. A group with no VCFs at all gets no folder.
+
+A group with a folder that now has no VCFs, or has dropped out of the line lists, has
+its folder and outputs deleted and is logged as `vcf_group_removed`. It is built
+again if it returns. Nothing is deleted on a pass where no group has VCFs, since that
+points to a missing line list or VCF path.
 
 The merge joins each sample's segment VCFs (`bcftools concat`), runs `bcftools
 merge -m none`, and sorts the result with contigs in segment order (PB2, PB1, PA,

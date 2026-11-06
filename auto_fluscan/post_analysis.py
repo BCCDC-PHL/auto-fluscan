@@ -64,7 +64,7 @@ def collect_results(config, run, isolates, dry_run=False, only_missing=False):
 
 
 def merge_vcf_groups(config, dry_run=False):
-    """Run the epiweek VCF group merge when ``submodule_params.vcf_group_merge`` is set."""
+    """Run the VCF group merge when ``submodule_params.vcf_group_merge`` is set."""
     params = config.get('submodule_params', {}).get('vcf_group_merge')
     if not params:
         return
