@@ -31,7 +31,9 @@ HEADER = """##fileformat=VCFv4.2
 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}
 """
 REFS = {"HA": "refHA", "NA": "refNA"}
-SEASONAL = Path("seasonal", "H1N1", "epiweek")
+H1N1_WEEK = Path("H1N1", "epiweek")
+WEEK9, WEEK10 = "seasonal/H1N1/epiweek/2026-epiweek09", "seasonal/H1N1/epiweek/2026-epiweek10"
+AVIAN_WEEK9 = "avian/H5N1/epiweek/2026-epiweek09"
 needs_bcftools = pytest.mark.skipif(shutil.which("bcftools") is None, reason="needs bcftools")
 
 
@@ -72,6 +74,14 @@ def _event(caplog, event_type):
     return json.loads(next(r.message for r in caplog.records if f'"{event_type}"' in r.message))
 
 
+def _outputs(tmp_path, program="seasonal"):
+    return tmp_path / "vcf_groups" / program / "outputs"
+
+
+def _staging(tmp_path, program="seasonal"):
+    return tmp_path / "vcf_groups" / program / "groups"
+
+
 def test_clean_sample_id():
     assert vgm.clean_sample_id("25-7015--WLH25-1607") == "WLH25-1607"
     assert vgm.clean_sample_id("24-1234-IP7-SAMPLE-A") == "SAMPLE-A"
@@ -80,12 +90,10 @@ def test_clean_sample_id():
 
 
 def test_latest_line_list(tmp_path):
-    for name in ("HumanFluA_2026-01-01.csv", "humanflua_2026-02-01.csv", "AvianFluA_2026-01-15.csv",
-                 "HumanFluA_2026-03-01.txt", "notes.csv"):
+    for name in ("HumanFluA_2026-01-01.csv", "humanflua_2026-02-01.CSV", "HumanFluA_2026-03-01.txt"):
         (tmp_path / name).touch()
-    assert vgm.latest_line_list(tmp_path, "human") == tmp_path / "humanflua_2026-02-01.csv"
-    assert vgm.latest_line_list(tmp_path, "avian") == tmp_path / "AvianFluA_2026-01-15.csv"
-    assert vgm.latest_line_list(tmp_path / "missing", "avian") is None
+    assert vgm.latest_line_list(tmp_path) == tmp_path / "humanflua_2026-02-01.CSV"
+    assert vgm.latest_line_list(tmp_path / "missing") is None
 
 
 def test_read_line_list(tmp_path, caplog):
@@ -157,8 +165,8 @@ def test_pool_lines():
 @pytest.fixture
 def groups(tmp_path):
     """
-    Two workflows' summary dirs. Seasonal H1N1: S1 (NA only), S2 and S3 in week 9, S4 alone
-    in week 10, S5 unlisted. Avian H5N1: A1 in week 9.
+    Two workflows' summary dirs and a ``vcf_groups`` root. Seasonal H1N1: S1 (NA only), S2
+    and S3 in week 9, S4 alone in week 10, S5 unlisted. Avian H5N1: A1 in week 9.
     """
     summary_a, summary_b = tmp_path / "summary_a", tmp_path / "summary_b"
     _vcf(summary_a, "S1", "NA", [5])
@@ -169,65 +177,70 @@ def groups(tmp_path):
     _vcf(summary_b, "S4", "HA", [10])
     _vcf(summary_a, "S5", "HA", [10])
     _vcf(summary_b, "A1", "HA", [40], ref="refH5HA")
-    (tmp_path / "line_lists").mkdir()
-    _line_list(tmp_path / "line_lists" / "HumanFluA_2026-01-01.csv", [
+    root = tmp_path / "vcf_groups"
+    for program in ("seasonal", "avian"):
+        (root / program / "line_lists").mkdir(parents=True)
+    _line_list(root / "seasonal" / "line_lists" / "HumanFluA_2026-01-01.csv", [
         ("S1", "2026-03-02", "H1N1"), ("S2", "2026-03-03", "H1N1"),
         ("S3", "2026-03-04", "H1N1"), ("S4", "2026-03-09", "H1N1"),
     ])
-    _line_list(tmp_path / "line_lists" / "AvianFluA_2026-01-01.csv", [("A1", "2026-03-02", "H5N1")])
+    _line_list(root / "avian" / "line_lists" / "AvianFluA_2026-01-01.csv", [("A1", "2026-03-02", "H5N1")])
     return {
-        "line_list_dir": str(tmp_path / "line_lists"),
-        "groups_dir": str(tmp_path / "groups"),
-        "output_dir": str(tmp_path / "merged"),
+        "root": str(root),
+        "programs": {"seasonal": {"H1N1": ["epiweek"]}, "avian": {"H5N1": ["epiweek"]}},
         "vcf_globs": [str(d / post_analysis.SUMMARY_VCF_GLOB) for d in (summary_a, summary_b)],
-        "subtypes": ["H1N1", "H5N1"],
     }
 
 
 def _relist(tmp_path, rows, name="HumanFluA_2026-02-01.csv", columns="FastQID,collection_date,subtype"):
     """Drop a newer seasonal line list, which replaces the older one."""
-    _line_list(tmp_path / "line_lists" / name, rows, columns)
+    _line_list(tmp_path / "vcf_groups" / "seasonal" / "line_lists" / name, rows, columns)
+
+
+def _with(groups, **programs):
+    """Return ``groups`` with the given programs' subtypes and groupings replaced."""
+    return {**groups, "programs": {**groups["programs"], **programs}}
 
 
 @needs_bcftools
 def test_merge_vcf_groups(tmp_path, groups):
-    week9, week10 = str(SEASONAL / "2026-epiweek09"), str(SEASONAL / "2026-epiweek10")
-    assert vgm.merge_vcf_groups(**groups) == [week9, week10, "avian/H5N1/epiweek/2026-epiweek09"]
+    assert vgm.merge_vcf_groups(**groups) == [WEEK9, WEEK10, AVIAN_WEEK9]
 
-    staging = tmp_path / "groups" / week9
+    staging = _staging(tmp_path) / H1N1_WEEK / "2026-epiweek09"
     assert sorted(p.name for p in staging.iterdir() if p.is_symlink()) == sorted(
         p.name for p in tmp_path.glob("summary_*/run1/S[123]/nextclade/*.vcf"))
     check = subprocess.run(["shasum", "-a", "256", "-c", "sha256.txt"], cwd=staging, capture_output=True, text=True)
     assert check.returncode == 0, check.stdout
 
-    out = tmp_path / "merged"
-    assert sorted(str(p.relative_to(out)) for p in out.rglob("*.vcf.gz")) == sorted(
-        f"{leaf}/{label}{kind}.vcf.gz"
-        for leaf, label in [(SEASONAL / "HA" / "refHA", "2026-epiweek09"), (SEASONAL / "NA" / "refNA", "2026-epiweek09"),
-                            (SEASONAL / "HA" / "refHA", "2026-epiweek10"),
-                            (Path("avian/H5N1/epiweek/HA/refH5HA"), "2026-epiweek09")]
+    root = tmp_path / "vcf_groups"
+    assert sorted(str(p.relative_to(root)) for p in root.rglob("*.vcf.gz")) == sorted(
+        f"{program}/outputs/{leaf}/{label}{kind}.vcf.gz"
+        for program, leaf, label in [("seasonal", "H1N1/epiweek/HA/refHA", "2026-epiweek09"),
+                                     ("seasonal", "H1N1/epiweek/NA/refNA", "2026-epiweek09"),
+                                     ("seasonal", "H1N1/epiweek/HA/refHA", "2026-epiweek10"),
+                                     ("avian", "H5N1/epiweek/HA/refH5HA", "2026-epiweek09")]
         for kind in ("", ".pooled"))
-    assert all(Path(f"{p}.csi").exists() for p in out.rglob("*.vcf.gz"))
+    assert all(Path(f"{p}.csi").exists() for p in root.rglob("*.vcf.gz"))
 
     # S1 has no HA, so the HA leaf holds S2 and S3 only; all three have NA.
-    ha, na = out / SEASONAL / "HA" / "refHA", out / SEASONAL / "NA" / "refNA"
+    ha, na = _outputs(tmp_path) / H1N1_WEEK / "HA" / "refHA", _outputs(tmp_path) / H1N1_WEEK / "NA" / "refNA"
     assert _samples(ha / "2026-epiweek09.vcf.gz") == ["S2", "S3"]
     assert _records(ha / "2026-epiweek09.pooled.vcf.gz", "%CHROM:%POS [%GT %DP %AD %RO %AO]\n") == [
         "refHA:10 1 2 1,1 1 1", "refHA:20 1 2 1,1 1 1"]
     assert _records(na / "2026-epiweek09.pooled.vcf.gz", "%CHROM:%POS [%GT %DP %AD %RO %AO]\n") == [
         "refNA:5 1 3 0,3 0 3", "refNA:8 1 3 2,1 2 1"]
 
-    before = _mtimes(out)
+    before = _mtimes(root)
     assert vgm.merge_vcf_groups(**groups) == []
-    assert _mtimes(out) == before
+    assert _mtimes(root) == before
 
     _vcf(tmp_path / "summary_b", "S4", "HA", [10, 30])
-    assert vgm.merge_vcf_groups(**groups) == [week10]
+    assert vgm.merge_vcf_groups(**groups) == [WEEK10]
     assert _records(ha / "2026-epiweek10.vcf.gz", "%POS\n") == ["10", "30"]
 
     _relist(tmp_path, [("S1", "2026-03-02", "H1N1"), ("S2", "2026-03-03", "H1N1"), ("S3", "2026-03-04", "H1N1"),
                        ("S4", "2026-03-09", "H1N1"), ("S5", "2026-03-05", "H1N1")])
-    assert vgm.merge_vcf_groups(**groups) == [week9]
+    assert vgm.merge_vcf_groups(**groups) == [WEEK9]
     assert (staging / "S5__refHA__H1N1__HA_nc_final.vcf").is_symlink()
 
 
@@ -236,25 +249,63 @@ def test_only_newest_line_list_is_read(tmp_path, groups):
     vgm.merge_vcf_groups(**groups)
     _relist(tmp_path, [("S4", "2026-03-09", "H1N1")])
     assert vgm.merge_vcf_groups(**groups) == []
-    assert not (tmp_path / "groups" / SEASONAL / "2026-epiweek09").exists()
-    assert not list((tmp_path / "merged" / SEASONAL).rglob("2026-epiweek09*"))
-    assert (tmp_path / "merged" / "avian/H5N1/epiweek/HA/refH5HA/2026-epiweek09.pooled.vcf.gz").exists()
+    assert not (_staging(tmp_path) / H1N1_WEEK / "2026-epiweek09").exists()
+    assert not list((_outputs(tmp_path) / H1N1_WEEK).rglob("2026-epiweek09*"))
+    assert (_outputs(tmp_path, "avian") / "H5N1/epiweek/HA/refH5HA/2026-epiweek09.pooled.vcf.gz").exists()
+
+
+@needs_bcftools
+def test_program_merges_only_its_subtypes(tmp_path, groups, caplog):
+    caplog.set_level("INFO")
+    _relist(tmp_path, [("S2", "2026-03-03", "H1N1"), ("S4", "2026-03-09", "H1N1"), ("A1", "2026-03-02", "H5N1")])
+    assert vgm.merge_vcf_groups(**groups) == [WEEK9, WEEK10, AVIAN_WEEK9]
+    assert _event(caplog, "line_list_read")["excluded_subtypes"] == {"H5N1": 1}
+    assert not (_outputs(tmp_path) / "H5N1").exists()
+
+    with_h5 = _with(groups, seasonal={"H1N1": ["epiweek"], "H5N1": ["epiweek"]})
+    assert vgm.merge_vcf_groups(**with_h5) == ["seasonal/H5N1/epiweek/2026-epiweek09"]
+    h5 = _mtimes(_outputs(tmp_path) / "H5N1")
+    assert h5
+
+    # Taken out of config again, seasonal H5N1 keeps its outputs while H1N1's emptied week 10 goes.
+    _relist(tmp_path, [("S2", "2026-03-03", "H1N1"), ("A1", "2026-03-02", "H5N1")], name="HumanFluA_2026-03-01.csv")
+    assert vgm.merge_vcf_groups(**groups) == []
+    assert not (_staging(tmp_path) / H1N1_WEEK / "2026-epiweek10").exists()
+    assert _mtimes(_outputs(tmp_path) / "H5N1") == h5
+    assert (_staging(tmp_path) / "H5N1" / "epiweek" / "2026-epiweek09").is_dir()
+
+
+@needs_bcftools
+def test_groupings_per_subtype(tmp_path, groups, caplog):
+    caplog.set_level("INFO")
+    _vcf(tmp_path / "summary_b", "A2", "HA", [40], ref="refH5HA")
+    _line_list(tmp_path / "vcf_groups" / "avian" / "line_lists" / "AvianFluA_2026-02-01.csv",
+               [("A1", "2026-03-02", "H5N1", "D1.1"), ("A2", "2026-03-02", "H5N2", "B3.13")],
+               columns="FastQID,collection_date,subtype,GenoFLU_Genotype")
+    avian = {"H5N1": ["epiweek", "GenoFLU_Genotype"], "H5N2": ["epiweek"]}
+    assert vgm.merge_vcf_groups(**_with(groups, avian=avian)) == [
+        WEEK9, WEEK10, AVIAN_WEEK9, "avian/H5N2/epiweek/2026-epiweek09", "avian/H5N1/GenoFLU_Genotype/D1.1"]
+    assert not (_outputs(tmp_path, "avian") / "H5N2" / "GenoFLU_Genotype").exists()
+    # The seasonal list has no genotype column, and seasonal is not grouped by it.
+    assert "group_by_column_missing" not in caplog.text
+    complete = [json.loads(r.message) for r in caplog.records if '"vcf_groups_complete"' in r.message]
+    assert complete[-1]["group_counts"] == {"H5N1/epiweek": 1, "H5N2/epiweek": 1, "H5N1/GenoFLU_Genotype": 1}
 
 
 @needs_bcftools
 def test_lost_segment_and_reference_switch(tmp_path, groups):
-    out = tmp_path / "merged" / SEASONAL
+    out = _outputs(tmp_path) / H1N1_WEEK
     old = _vcf(tmp_path / "summary_b", "S4", "NA", [5], ref="refNAold")
     vgm.merge_vcf_groups(**groups)
     assert (out / "NA" / "refNAold" / "2026-epiweek10.pooled.vcf.gz").exists()
     week9 = _mtimes(out / "NA" / "refNA")
 
     old.unlink()
-    assert vgm.merge_vcf_groups(**groups) == [str(SEASONAL / "2026-epiweek10")]
+    assert vgm.merge_vcf_groups(**groups) == [WEEK10]
     assert not (out / "NA" / "refNAold").exists()
 
     _vcf(tmp_path / "summary_b", "S4", "NA", [5], ref="refNAnew")
-    assert vgm.merge_vcf_groups(**groups) == [str(SEASONAL / "2026-epiweek10")]
+    assert vgm.merge_vcf_groups(**groups) == [WEEK10]
     assert (out / "NA" / "refNAnew" / "2026-epiweek10.pooled.vcf.gz").exists()
     assert (out / "HA" / "refHA" / "2026-epiweek10.pooled.vcf.gz").exists()
     assert _mtimes(out / "NA" / "refNA") == week9
@@ -262,42 +313,41 @@ def test_lost_segment_and_reference_switch(tmp_path, groups):
 
 @needs_bcftools
 def test_emptied_group_removed(tmp_path, groups):
-    out = tmp_path / "merged" / SEASONAL
+    out = _outputs(tmp_path) / H1N1_WEEK
     vgm.merge_vcf_groups(**groups)
 
     # S4, week 10's only sample, moves to week 9.
     _relist(tmp_path, [("S1", "2026-03-02", "H1N1"), ("S2", "2026-03-03", "H1N1"),
                        ("S3", "2026-03-04", "H1N1"), ("S4", "2026-03-05", "H1N1")])
-    assert vgm.merge_vcf_groups(**groups) == [str(SEASONAL / "2026-epiweek09")]
+    assert vgm.merge_vcf_groups(**groups) == [WEEK9]
     assert not list(out.rglob("2026-epiweek10*"))
-    assert not (tmp_path / "groups" / SEASONAL / "2026-epiweek10").exists()
+    assert not (_staging(tmp_path) / H1N1_WEEK / "2026-epiweek10").exists()
     assert "S4" in _samples(out / "HA" / "refHA" / "2026-epiweek09.vcf.gz")
 
 
 @needs_bcftools
 def test_listed_group_without_vcfs_removed(tmp_path, groups):
-    out = tmp_path / "merged" / SEASONAL
+    out = _outputs(tmp_path) / H1N1_WEEK
     vgm.merge_vcf_groups(**groups)
     s4_vcf = tmp_path / "summary_b" / "run1" / "S4" / "nextclade" / "S4__refHA__H1N1__HA_nc_final.vcf"
     content = s4_vcf.read_text()
     s4_vcf.unlink()
     assert vgm.merge_vcf_groups(**groups) == []
     assert not list(out.rglob("2026-epiweek10*"))
-    assert not (tmp_path / "groups" / SEASONAL / "2026-epiweek10").exists()
+    assert not (_staging(tmp_path) / H1N1_WEEK / "2026-epiweek10").exists()
 
     s4_vcf.write_text(content)
-    assert vgm.merge_vcf_groups(**groups) == [str(SEASONAL / "2026-epiweek10")]
+    assert vgm.merge_vcf_groups(**groups) == [WEEK10]
 
 
 @needs_bcftools
 def test_removal_matches_exact_label(tmp_path, groups):
-    groups = {**groups, "group_by": ["Nextclade_subclade"]}
+    groups = _with(groups, seasonal={"H1N1": ["Nextclade_subclade"]})
     columns = "FastQID,collection_date,subtype,Nextclade_subclade"
     _relist(tmp_path, [("S2", "2026-03-03", "H1N1", "D1"), ("S3", "2026-03-04", "H1N1", "D1.1")], columns=columns)
     vgm.merge_vcf_groups(**groups)
-    out = tmp_path / "merged" / "seasonal" / "H1N1" / "Nextclade_subclade" / "HA" / "refHA"
-    kept = _mtimes(out)
-    kept = {p: t for p, t in kept.items() if p.name.startswith("D1.1.")}
+    out = _outputs(tmp_path) / "H1N1" / "Nextclade_subclade" / "HA" / "refHA"
+    kept = {p: t for p, t in _mtimes(out).items() if p.name.startswith("D1.1.")}
 
     _relist(tmp_path, [("S2", "2026-03-03", "H1N1", "NA"), ("S3", "2026-03-04", "H1N1", "D1.1")],
             name="HumanFluA_2026-03-01.csv", columns=columns)
@@ -310,45 +360,55 @@ def test_removal_matches_exact_label(tmp_path, groups):
 @pytest.mark.parametrize("change", ["no_seasonal_list", "no_vcfs"])
 def test_nothing_removed_without_input(tmp_path, groups, change):
     vgm.merge_vcf_groups(**groups)
-    seasonal = _mtimes(tmp_path / "merged" / "seasonal")
+    seasonal = _mtimes(_outputs(tmp_path))
     if change == "no_seasonal_list":
-        (tmp_path / "line_lists" / "HumanFluA_2026-01-01.csv").unlink()
+        (tmp_path / "vcf_groups" / "seasonal" / "line_lists" / "HumanFluA_2026-01-01.csv").unlink()
         _vcf(tmp_path / "summary_b", "A1", "HA", [40, 50], ref="refH5HA")
-        assert vgm.merge_vcf_groups(**groups) == ["avian/H5N1/epiweek/2026-epiweek09"]
+        assert vgm.merge_vcf_groups(**groups) == [AVIAN_WEEK9]
     else:
         assert vgm.merge_vcf_groups(**{**groups, "vcf_globs": [str(tmp_path / "unmounted" / "*.vcf")]}) == []
-        assert (tmp_path / "merged" / "avian/H5N1/epiweek/HA/refH5HA/2026-epiweek09.pooled.vcf.gz").exists()
-    assert _mtimes(tmp_path / "merged" / "seasonal") == seasonal
-    assert (tmp_path / "groups" / SEASONAL / "2026-epiweek09" / "sha256.txt").exists()
+        assert (_outputs(tmp_path, "avian") / "H5N1/epiweek/HA/refH5HA/2026-epiweek09.pooled.vcf.gz").exists()
+    assert _mtimes(_outputs(tmp_path)) == seasonal
+    assert (_staging(tmp_path) / H1N1_WEEK / "2026-epiweek09" / "sha256.txt").exists()
+
+
+def test_missing_root_or_line_list(tmp_path, groups, caplog):
+    assert vgm.merge_vcf_groups(**{**groups, "root": str(tmp_path / "unmounted")}) == []
+    assert "vcf_group_root_not_found" in caplog.text and not (tmp_path / "unmounted").exists()
+
+    root = Path(groups["root"])
+    shutil.rmtree(root / "avian")
+    assert vgm.merge_vcf_groups(**{**groups, "programs": {"avian": groups["programs"]["avian"]}}) == []
+    assert (root / "avian" / "line_lists").is_dir()
+    assert _event(caplog, "line_list_not_found")["program"] == "avian"
 
 
 @needs_bcftools
 def test_skipped_or_dropped_grouping_keeps_outputs(tmp_path, groups, caplog):
     columns = "FastQID,collection_date,subtype,Nextclade_subclade"
     _relist(tmp_path, [("S2", "2026-03-03", "H1N1", "D1"), ("S4", "2026-03-09", "H1N1", "D1")], columns=columns)
-    both = {**groups, "group_by": ["epiweek", "Nextclade_subclade"]}
+    both = _with(groups, seasonal={"H1N1": ["epiweek", "Nextclade_subclade"]})
     vgm.merge_vcf_groups(**both)
-    subclade = tmp_path / "merged" / "seasonal" / "H1N1" / "Nextclade_subclade"
+    subclade = _outputs(tmp_path) / "H1N1" / "Nextclade_subclade"
     before = _mtimes(subclade)
     assert before
 
-    # The avian list has no subclade column.
-    assert _event(caplog, "group_by_column_missing")["program"] == "avian"
     # A newer seasonal list without the column, then the grouping dropped from config.
     _relist(tmp_path, [("S2", "2026-03-03", "H1N1"), ("S4", "2026-03-10", "H1N1")], name="HumanFluA_2026-03-01.csv")
     assert vgm.merge_vcf_groups(**both) == []
+    assert _event(caplog, "group_by_column_missing")["subtypes"] == ["H1N1"]
     assert vgm.merge_vcf_groups(**groups) == []
     assert _mtimes(subclade) == before
-    assert (tmp_path / "groups" / "seasonal" / "H1N1" / "Nextclade_subclade" / "D1").is_dir()
+    assert (_staging(tmp_path) / "H1N1" / "Nextclade_subclade" / "D1").is_dir()
 
 
 @needs_bcftools
 @pytest.mark.parametrize("name", ["HA/refHA/2026-epiweek10.pooled.vcf.gz", "HA/refHA/2026-epiweek10.vcf.gz.csi"])
 def test_missing_output_is_rebuilt(tmp_path, groups, name):
     vgm.merge_vcf_groups(**groups)
-    path = tmp_path / "merged" / SEASONAL / name
+    path = _outputs(tmp_path) / H1N1_WEEK / name
     path.unlink()
-    assert vgm.merge_vcf_groups(**groups) == [str(SEASONAL / "2026-epiweek10")]
+    assert vgm.merge_vcf_groups(**groups) == [WEEK10]
     assert path.exists()
     assert vgm.merge_vcf_groups(**groups) == []
 
@@ -356,7 +416,7 @@ def test_missing_output_is_rebuilt(tmp_path, groups, name):
 @needs_bcftools
 def test_failed_index_keeps_old_outputs_and_logs_stderr(tmp_path, groups, monkeypatch, caplog):
     vgm.merge_vcf_groups(**groups)
-    out = tmp_path / "merged" / SEASONAL
+    out = _outputs(tmp_path) / H1N1_WEEK
     before = _mtimes(out)
     _vcf(tmp_path / "summary_b", "S3", "HA", [20, 30])
 
@@ -382,7 +442,7 @@ def test_failed_merge_is_retried(tmp_path, groups, monkeypatch, caplog):
     monkeypatch.setattr(vgm, "merge_group", fail)
     assert vgm.merge_vcf_groups(**groups) == []
     assert "vcf_group_merge_failed" in caplog.text
-    assert not (tmp_path / "groups" / SEASONAL / "2026-epiweek09" / "sha256.txt").exists()
+    assert not (_staging(tmp_path) / H1N1_WEEK / "2026-epiweek09" / "sha256.txt").exists()
 
     monkeypatch.undo()
     assert len(vgm.merge_vcf_groups(**groups)) == 3
@@ -396,36 +456,46 @@ def _config_file(tmp_path, vcf_group_merge):
 
 
 def test_config_vcf_group_merge(tmp_path):
-    dirs = {"line_list_dir": "lists", "groups_dir": "groups", "output_dir": "merged"}
-    assert config_module.load_config(_config_file(tmp_path, dirs))["submodule_params"]["vcf_group_merge"] == dirs
-    with pytest.raises(KeyError, match="vcf_group_merge.groups_dir"):
-        config_module.load_config(_config_file(tmp_path, {"line_list_dir": "lists"}))
-    for bad in ({"vcf_glob": "x"}, {"group_by": "epiweek"}, {"group_by": []}, {"output_dir": "groups/"}):
+    params = {"root": "vcf_groups",
+              "programs": {"seasonal": {"H1N1": ["epiweek"]}, "avian": {"H5N1": ["epiweek", "GenoFLU_Genotype"]}}}
+    assert config_module.load_config(_config_file(tmp_path, params))["submodule_params"]["vcf_group_merge"] == params
+    for missing in ({"root": "vcf_groups"}, {**params, "programs": {}}):
+        with pytest.raises(KeyError, match="vcf_group_merge.programs"):
+            config_module.load_config(_config_file(tmp_path, missing))
+    for bad in ({"group_by": ["epiweek"]}, {"programs": ["seasonal"]}, {"programs": {"../x": {"H1N1": ["epiweek"]}}},
+                {"programs": {".x": {"H1N1": ["epiweek"]}}}, {"programs": {"seasonal": {}}},
+                {"programs": {"seasonal": {"H1N1": []}}}, {"programs": {"seasonal": {"H1N1": "epiweek"}}},
+                {"programs": {"seasonal": {"h1n1": ["epiweek"]}}}, {"programs": {"avian": {"H5N2": ["epiweek"]}}}):
         with pytest.raises(ValueError, match="vcf_group_merge"):
-            config_module.load_config(_config_file(tmp_path, {**dirs, **bad}))
+            config_module.load_config(_config_file(tmp_path, {**params, **bad}))
+
+    # A subtype in one workflow's own subtype_db is accepted.
+    path = Path(_config_file(tmp_path, {**params, "programs": {"avian": {"H5N2": ["epiweek"]}}}))
+    config = json.loads(path.read_text())
+    config["workflows"][0]["subtype_db"] = {"H5N2": "/refs/h5n2"}
+    path.write_text(json.dumps(config))
+    assert config_module.load_config(str(path))
 
 
-def test_post_analysis_derives_globs_and_subtypes(tmp_path, monkeypatch):
+def test_post_analysis_derives_globs(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(vgm, "merge_vcf_groups", lambda **kwargs: calls.append(kwargs))
     config = _config(tmp_path)
-    config["workflows"].append({**config["workflows"][0], "name": "nanopore", "summary_output_dir": str(tmp_path / "nano"),
-                                "subtype_db": {"H3N2": "/refs/darwin6"}})
-    params = {"line_list_dir": "a", "groups_dir": "b", "output_dir": "c"}
+    config["workflows"].append({**config["workflows"][0], "name": "nanopore", "summary_output_dir": str(tmp_path / "nano")})
+    params = {"root": "vcf_groups", "programs": {"seasonal": {"H1N1": ["epiweek"]}}}
 
     scan_once(config)
     assert calls == []
     scan_once({**config, "submodule_params": {"vcf_group_merge": params}})
-    assert calls == [{**params, "subtypes": ["H1N1", "H3N2", "H5N1"],
-                      "vcf_globs": sorted(str(tmp_path / d / post_analysis.SUMMARY_VCF_GLOB) for d in ("nano", "summary"))}]
+    assert calls == [{**params, "vcf_globs": sorted(str(tmp_path / d / post_analysis.SUMMARY_VCF_GLOB) for d in ("nano", "summary"))}]
 
 
 def test_dry_run_merges_nothing(tmp_path, monkeypatch, caplog):
     caplog.set_level("INFO")
     monkeypatch.setattr(vgm, "merge_vcf_groups", lambda **kwargs: pytest.fail("ran on a dry run"))
-    params = {"line_list_dir": "a", "groups_dir": "b", "output_dir": "c"}
+    params = {"root": "vcf_groups", "programs": {"seasonal": {"H1N1": ["epiweek"]}}}
     post_analysis.merge_vcf_groups({**_config(tmp_path), "submodule_params": {"vcf_group_merge": params}}, dry_run=True)
-    assert _event(caplog, "vcf_group_merge_planned")["subtypes"] == ["H1N1", "H5N1"]
+    assert _event(caplog, "vcf_group_merge_planned")["programs"] == params["programs"]
 
 
 @needs_bcftools
@@ -435,9 +505,9 @@ def test_cli(tmp_path, groups):
         {"name": name, "nfflu_summary_dir": str(tmp_path / f"nfflu_{name}"),
          "analysis_output_dir": str(tmp_path / f"analysis_{name}"), "summary_output_dir": str(tmp_path / f"summary_{name}")}
         for name in ("a", "b")]
-    config["submodule_params"] = {"vcf_group_merge": {key: groups[key] for key in ("line_list_dir", "groups_dir", "output_dir")}}
+    config["submodule_params"] = {"vcf_group_merge": {key: groups[key] for key in ("root", "programs")}}
     (tmp_path / "config.json").write_text(json.dumps(config))
     repo = Path(__file__).resolve().parents[1]
     subprocess.run([sys.executable, "-m", "auto_fluscan.submodules.vcf_group_merge", "-c", str(tmp_path / "config.json")],
                    check=True, capture_output=True, env={**os.environ, "PYTHONPATH": str(repo)})
-    assert (tmp_path / "merged" / SEASONAL / "HA" / "refHA" / "2026-epiweek10.pooled.vcf.gz").exists()
+    assert (_outputs(tmp_path) / H1N1_WEEK / "HA" / "refHA" / "2026-epiweek10.pooled.vcf.gz").exists()

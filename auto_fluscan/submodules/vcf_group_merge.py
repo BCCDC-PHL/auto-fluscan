@@ -1,14 +1,15 @@
 """
-VCF groups: merge fluscan's consensus VCFs by line-list program, subtype and grouping,
-one pair of outputs per segment and reference.
+VCF groups: merge fluscan's consensus VCFs by program, subtype and grouping, one pair of
+outputs per segment and reference.
 
-The newest ``human*.csv`` (seasonal) and ``avian*.csv`` line lists put each sample in a
-``<program>/<subtype>/<group_by>/<label>`` group for every ``group_by`` (``epiweek`` or a
-line-list column). Each group's staging folder holds symlinks to the group's VCFs and a
-``sha256.txt`` of them; a group whose hashes changed, or whose outputs are missing, is
-merged again with bcftools into a multi-sample and a pooled VCF in each
-``<SEGMENT>/<ref>`` folder its samples have. A group left with no VCFs has its staging
-folder and outputs deleted.
+Each program folder under the root holds ``line_lists/``, ``groups/`` and ``outputs/``.
+The newest line list in ``line_lists/`` puts each sample of a configured subtype in a
+``<subtype>/<group_by>/<label>`` group for each of that subtype's groupings (``epiweek``
+or a line-list column). Each group's staging folder in ``groups/`` holds symlinks to the
+group's VCFs and a ``sha256.txt`` of them; a group whose hashes changed, or whose outputs
+are missing, is merged again with bcftools into a multi-sample and a pooled VCF in each
+``outputs/<subtype>/<group_by>/<SEGMENT>/<ref>`` folder its samples have. A group left
+with no VCFs has its staging folder and outputs deleted.
 """
 
 import argparse
@@ -29,7 +30,6 @@ import epiweeks
 import pandas as pd
 
 SEGMENTS = ("PB2", "PB1", "PA", "HA", "NP", "NA", "M", "NS")
-PROGRAMS = {"seasonal": "human", "avian": "avian"}  # output folder: line-list file name prefix
 NO_VALUE = ("", "NA", "unassigned")
 SUMMED = ("DP", "AD", "RO", "AO")
 HASH_FILENAME = "sha256.txt"
@@ -46,10 +46,9 @@ def clean_name(value):
     return re.sub(r"[^A-Za-z0-9._-]", "_", value).lstrip(".")
 
 
-def latest_line_list(line_list_dir, prefix):
-    """Return the last-named ``<prefix>*.csv`` in ``line_list_dir``, ignoring case, or None. The ISO date stamp in the name makes it the newest."""
-    paths = [p for p in Path(line_list_dir).glob("*")
-             if p.name.lower().startswith(prefix) and p.name.lower().endswith(".csv")]
+def latest_line_list(line_list_dir):
+    """Return the last-named ``*.csv`` in ``line_list_dir``, ignoring case, or None. The ISO date stamp in the name makes it the newest."""
+    paths = [p for p in Path(line_list_dir).glob("*") if p.name.lower().endswith(".csv")]
     return max(paths, key=lambda p: p.name.lower(), default=None)
 
 
@@ -263,61 +262,73 @@ def _update_group(label, sample_vcfs, staging, base):
     return True
 
 
-def merge_vcf_groups(line_list_dir, groups_dir, output_dir, vcf_globs, subtypes, group_by=("epiweek",)):
+def merge_vcf_groups(root, programs, vcf_globs):
     """
-    Bring every group's staging folder and merged VCFs up to date for both programs, and
-    delete the staging folder and outputs of any group left with no VCFs. One group's
-    failure is logged and does not stop the others. Nothing is deleted for a program with
-    no line list or no group with VCFs, nor for a grouping whose column is missing.
+    Bring every group's staging folder and merged VCFs up to date under
+    ``<root>/<program>/``, for each program's subtypes and their groupings in
+    ``{program: {subtype: [group_by, ...]}}``, and delete the staging folder and outputs of
+    any group left with no VCFs. One group's failure is logged and does not stop the
+    others. Nothing is done when ``root`` is missing, and nothing is deleted for a program
+    with no line list or no group with VCFs, nor for a grouping whose column is missing.
 
     :return: ``<program>/<subtype>/<group_by>/<label>`` for each group merged this pass.
     """
+    root = Path(root)
+    if not root.is_dir():
+        # An unmounted disk; creating the tree would hide that.
+        logging.error(json.dumps({"event_type": "vcf_group_root_not_found", "root": str(root)}))
+        return []
     index = index_vcfs(vcf_globs)
-    groups_dir, output_dir = Path(groups_dir), Path(output_dir)
     merged = []
-    for program, prefix in PROGRAMS.items():
-        line_list = latest_line_list(line_list_dir, prefix)
+    for program, subtypes in programs.items():
+        line_list_dir, groups_dir, output_dir = (root / program / name for name in ("line_lists", "groups", "outputs"))
+        line_list_dir.mkdir(parents=True, exist_ok=True)
+        line_list = latest_line_list(line_list_dir)
         if line_list is None:
             logging.warning(json.dumps({"event_type": "line_list_not_found", "program": program, "line_list_dir": str(line_list_dir)}))
             continue
         df = read_line_list(line_list, subtypes)
         active, processed, group_counts, without_vcfs = set(), [], {}, set()
-        for name in group_by:
+        for name in dict.fromkeys(name for names in subtypes.values() for name in names):
+            listed = [subtype for subtype, names in subtypes.items() if name in names]
             groups = group_samples(df, name)
             if groups is None:
-                logging.warning(json.dumps({"event_type": "group_by_column_missing", "program": program,
-                                            "group_by": name, "line_list": line_list.name}))
+                logging.warning(json.dumps({"event_type": "group_by_column_missing", "program": program, "group_by": name,
+                                            "subtypes": listed, "line_list": line_list.name}))
                 continue
             grouping = clean_name(name)
-            processed.append(grouping)
-            group_counts[grouping] = 0
+            for subtype in listed:
+                processed.append(Path(subtype, grouping))
+                group_counts[f"{subtype}/{grouping}"] = 0
             for (subtype, label), ids in groups.items():
+                if subtype not in listed:
+                    continue
                 found = {i: index[i] for i in ids if i in index}
                 without_vcfs.update(i for i in ids if i not in index)
                 if not found:
                     continue
-                group = Path(program, subtype, grouping, label)
+                group = Path(subtype, grouping, label)
                 active.add(group)
-                group_counts[grouping] += 1
+                group_counts[f"{subtype}/{grouping}"] += 1
                 try:
                     if _update_group(label, found, groups_dir / group, output_dir / group.parent):
-                        merged.append(str(group))
-                        logging.info(json.dumps({"event_type": "vcf_group_merged", "group": str(group), "sample_count": len(found)}))
+                        merged.append(f"{program}/{group}")
+                        logging.info(json.dumps({"event_type": "vcf_group_merged", "group": f"{program}/{group}", "sample_count": len(found)}))
                 except Exception:
-                    logging.error(json.dumps({"event_type": "vcf_group_merge_failed", "group": str(group), "error": traceback.format_exc()}))
+                    logging.error(json.dumps({"event_type": "vcf_group_merge_failed", "group": f"{program}/{group}", "error": traceback.format_exc()}))
 
         if not active:
             # A missing VCF path or an empty line list, not emptied groups.
             logging.warning(json.dumps({"event_type": "vcf_groups_empty", "program": program, "line_list": line_list.name}))
         else:
-            removed = [d.relative_to(groups_dir) for grouping in processed
-                       for d in sorted((groups_dir / program).glob(f"*/{grouping}/*"))
+            # Only configured subtype and grouping pairs, so one taken out of config keeps its outputs.
+            removed = [d.relative_to(groups_dir) for pair in processed for d in sorted((groups_dir / pair).glob("*"))
                        if d.is_dir() and d.relative_to(groups_dir) not in active]
             for group in removed:
                 _remove_label(output_dir / group.parent, group.name)
                 shutil.rmtree(groups_dir / group)
             if removed:
-                logging.warning(json.dumps({"event_type": "vcf_group_removed", "groups": [str(g) for g in removed]}))
+                logging.warning(json.dumps({"event_type": "vcf_group_removed", "groups": [f"{program}/{g}" for g in removed]}))
         logging.info(json.dumps({"event_type": "vcf_groups_complete", "program": program, "line_list": line_list.name,
                                  "group_counts": group_counts, "samples_without_vcfs": len(without_vcfs)}))
     return merged

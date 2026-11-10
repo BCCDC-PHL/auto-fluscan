@@ -51,10 +51,15 @@
     ],
     "submodule_params": {
         "vcf_group_merge": {
-            "line_list_dir": "/path/to/line_lists",
-            "group_by": ["epiweek", "Nextclade_subclade"],
-            "groups_dir": "/path/to/vcf_groups/groups",
-            "output_dir": "/path/to/vcf_groups/merged"
+            "root": "/path/to/vcf_groups",
+            "programs": {
+                "seasonal": {
+                    "H1N1": ["epiweek", "Nextclade_subclade"]
+                },
+                "avian": {
+                    "H5N1": ["epiweek", "GenoFLU_Genotype"]
+                }
+            }
         }
     }
 }
