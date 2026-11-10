@@ -40,7 +40,8 @@ REQUIRED_KEYS = (
     "pipelines",
 )
 REQUIRED_WORKFLOW_KEYS = ("name", "nfflu_summary_dir", "analysis_output_dir", "summary_output_dir")
-REQUIRED_VCF_GROUP_MERGE_KEYS = ("line_list_dir", "vcf_glob", "groups_dir", "output_dir")
+REQUIRED_VCF_GROUP_MERGE_KEYS = ("line_list_dir", "groups_dir", "output_dir")
+VCF_GROUP_MERGE_KEYS = REQUIRED_VCF_GROUP_MERGE_KEYS + ("group_by",)
 
 
 def load_config(config_path: str) -> dict:
@@ -49,8 +50,10 @@ def load_config(config_path: str) -> dict:
     keys, and expand the excluded-runs list.
 
     :raises KeyError: if a required top-level, workflow or enabled submodule key is missing.
-    :raises ValueError: if two workflows share a name or output dir, or the
-        pipelines lack fluscan-nf or include one with no prepare function.
+    :raises ValueError: if two workflows share a name or output dir, the pipelines
+        lack fluscan-nf or include one with no prepare function, or
+        ``submodule_params.vcf_group_merge`` has an unknown key, a ``group_by`` that is
+        not a non-empty list of names, or one folder as both ``groups_dir`` and ``output_dir``.
     """
     with open(config_path, 'r') as f:
         config = json.load(f)
@@ -72,6 +75,17 @@ def load_config(config_path: str) -> dict:
             "missing_keys": missing,
         }))
         raise KeyError(f"Config is missing required keys: {missing}")
+
+    if vcf_group_merge is not None:
+        unknown = sorted(set(vcf_group_merge) - set(VCF_GROUP_MERGE_KEYS))
+        if unknown:
+            raise ValueError(f"Unknown submodule_params.vcf_group_merge keys: {unknown}")
+        group_by = vcf_group_merge.get('group_by', ["epiweek"])
+        if not (isinstance(group_by, list) and group_by and all(isinstance(name, str) for name in group_by)):
+            raise ValueError(f"submodule_params.vcf_group_merge.group_by must be a non-empty list of names: {group_by!r}")
+        # The removal sweep would take the output folders for groups.
+        if os.path.abspath(vcf_group_merge['groups_dir']) == os.path.abspath(vcf_group_merge['output_dir']):
+            raise ValueError("submodule_params.vcf_group_merge.groups_dir and output_dir must differ")
 
     for key in ('name', 'analysis_output_dir', 'summary_output_dir'):
         values = [workflow[key] for workflow in config['workflows']]

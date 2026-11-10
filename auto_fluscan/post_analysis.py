@@ -13,6 +13,9 @@ import shutil
 
 from auto_fluscan import parsers
 
+# Where collect_results puts fluscan's Nextclade VCFs, under each workflow's summary_output_dir.
+SUMMARY_VCF_GLOB = os.path.join("*", "*", "nextclade", "*_nc_final.vcf")
+
 
 def collect_results(config, run, isolates, dry_run=False, only_missing=False):
     """
@@ -64,16 +67,22 @@ def collect_results(config, run, isolates, dry_run=False, only_missing=False):
 
 
 def merge_vcf_groups(config, dry_run=False):
-    """Run the VCF group merge when ``submodule_params.vcf_group_merge`` is set."""
+    """
+    Run the VCF group merge when ``submodule_params.vcf_group_merge`` is set, over every
+    workflow's summary VCFs, with every workflow's ``subtype_db`` keys as the subtypes.
+    """
     params = config.get('submodule_params', {}).get('vcf_group_merge')
     if not params:
         return
+    workflows = [{**config, **workflow} for workflow in config['workflows']]
+    vcf_globs = sorted({os.path.join(workflow['summary_output_dir'], SUMMARY_VCF_GLOB) for workflow in workflows})
+    subtypes = sorted({subtype for workflow in workflows for subtype in workflow['subtype_db']})
     if dry_run:
-        logging.info(json.dumps({"event_type": "vcf_group_merge_planned", **params}))
+        logging.info(json.dumps({"event_type": "vcf_group_merge_planned", **params, "vcf_globs": vcf_globs, "subtypes": subtypes}))
         return
     # Imported here so pandas and epiweeks are needed only when the submodule is enabled.
     from auto_fluscan.submodules import vcf_group_merge
-    vcf_group_merge.merge_vcf_groups(params)
+    vcf_group_merge.merge_vcf_groups(**params, vcf_globs=vcf_globs, subtypes=subtypes)
 
 
 def _write_status_csv(run, isolates, status_csv_path):
