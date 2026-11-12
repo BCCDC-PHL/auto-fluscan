@@ -18,8 +18,15 @@ directory. For each sequencing run in a workflow it:
 4. Copies fluscan's run-level tables into a summary folder and writes a per-isolate
    status CSV.
 
-It uses the Python standard library only, and the same structured-JSON logging as
-auto-nfflu. It needs fluscan-nf v1.1.0 or later, which reads the `DB` column.
+After every workflow, the optional [VCF groups](#vcf-groups) step merges
+consensus VCFs across runs and workflows into line-list groups for each configured
+program, such as seasonal and avian, by subtype, then epiweek or another line-list
+column, one output per segment and reference.
+
+The core uses the Python standard library only, and the same structured-JSON
+logging as auto-nfflu. The VCF groups step also needs pandas, epiweeks and
+bcftools (all in `environment.yml`). It needs fluscan-nf v1.1.0 or later, which
+reads the `DB` column.
 
 ## Usage
 
@@ -56,6 +63,9 @@ Copy `config-template.json` and edit the paths.
 | `pipelines[].profile` | Nextflow `-profile`. Default `conda` |
 | `pipelines[].nextflow_version` | Exported as `NXF_VER` |
 | `pipelines[].parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations`, `emit_no_mature_vcf` |
+| `submodule_params.vcf_group_merge` | Optional; its presence turns on [VCF groups](#vcf-groups). Both keys below are required |
+| `submodule_params.vcf_group_merge.root` | Existing folder holding one `<program>/` folder per program |
+| `submodule_params.vcf_group_merge.programs` | Program name (its folder name) to `{subtype: [grouping, ...]}`. Each subtype must be a `subtype_db` key; each grouping is `epiweek` or a line-list column such as `Nextclade_subclade`. See [Subtypes and groupings](#subtypes-and-groupings) |
 
 Any other top-level key set inside a workflow, such as `subtype_db`, overrides it
 for that workflow.
@@ -97,6 +107,156 @@ so a broken setup (a wrong `nextflow_path`, a conda environment that will not
 build) fails one run per scan instead of every pending run. A run that fails before any pipeline starts, such as one
 with an unreadable run summary, has no output directory yet: it is logged as
 `run_failed` and tried again next scan.
+
+## VCF groups
+
+`auto_fluscan.submodules.vcf_group_merge` runs once per scan, after every workflow,
+when `submodule_params.vcf_group_merge` is set. A scan that stops at a failed run
+skips it. It also runs by hand with the daemon's config:
+
+```
+python -m auto_fluscan.submodules.vcf_group_merge -c config.json
+```
+
+### Inputs
+
+Each program in `programs` has a folder under `root`:
+
+```
+<root>/<program>/line_lists/   # line lists are dropped here
+<root>/<program>/groups/       # staging folders
+<root>/<program>/outputs/      # merged VCFs
+```
+
+`root` must exist. When it does not, such as on an unmounted disk, the step logs
+`vcf_group_root_not_found` and does nothing. A missing `line_lists/` is created.
+
+A program's line list is the newest `*.csv` in its `line_lists/`: the last by name,
+ignoring case, which an ISO date stamp such as `HumanFluA_2026-11-02.csv` makes the
+latest. Older files are ignored. A line list needs `FastQID` and `subtype`, plus
+`collection_date` (`YYYY-MM-DD`) for `epiweek` and each other grouping column.
+
+- IDs get the same cleaning as fluscan's `sample_id`: a trailing `_consensus` is
+  dropped, `_` becomes `-`, and a partner prefix is stripped, so
+  `25-7015--WLH25-1607` becomes `WLH25-1607`. Rows with a blank or `NA` ID are
+  dropped, and of repeated IDs the last row is kept.
+- A row is kept only if its subtype is one of the program's subtypes, ignoring case.
+  Its folder is spelled as in `programs` (`H1N1`). Partial calls such as `H5`, and
+  subtypes the program does not list, are dropped and counted in the
+  `line_list_read` log's `excluded_subtypes`.
+- FastQIDs are unique across programs, and every program draws on the same VCFs.
+
+The VCFs are every workflow's `<summary_output_dir>/<run_id>/<sample_id>/nextclade/*_nc_final.vcf`,
+which the default `summary_globs` entry `*/nextclade/*_final.vcf` collects. A cleaned
+ID matches a VCF whose name starts `<ID>__`. When two files share a sample, segment
+and reference, such as a sample analysed in two runs, the newest by mtime is used and
+the others are logged as `vcf_duplicates_passed_over`. Copying an old run's files
+again gives them a new mtime, so they can win.
+
+Only Nextclade (consensus) VCFs are merged. Pooling counts a sample without the
+variant as one reference observation, which would be wrong for read-based VCFs.
+
+### Subtypes and groupings
+
+`programs` sets the subtypes each program merges and the groupings each subtype gets:
+
+```json
+"programs": {
+    "seasonal": {"H1N1": ["epiweek", "Nextclade_subclade"], "H3N2": ["epiweek", "Nextclade_subclade"]},
+    "avian": {"H5N1": ["epiweek", "GenoFLU_Genotype"], "H5N2": ["epiweek"]}
+}
+```
+
+Each subtype must be spelled as a `subtype_db` key, top-level or in any workflow,
+since that key decides whether fluscan analyses the isolate; loading the config fails
+otherwise. To add a subtype, such as H5N2 for avian:
+
+1. Build its reference bundle and add it to `subtype_db`, so new runs analyse it.
+2. List it under the program with its groupings.
+
+Runs analysed before step 1 skipped its isolates (`skipped_no_db`) and are not
+re-run; see [Completed and failed runs](#completed-and-failed-runs) to re-run one.
+
+### Groupings and labels
+
+Each grouping is built every pass, for the subtypes that list it:
+
+- `epiweek` is the CDC (MMWR) week of `collection_date`, Sunday to Saturday, from the
+  [epiweeks](https://github.com/dralshehri/epiweeks) package. The label is
+  `<year>-epiweek<NN>`, zero-padded so names sort in week order, with the epiweek's
+  own year, so 2021-01-01 is `2020-epiweek53`.
+- Any other entry is a line-list column whose value is the label. Characters other
+  than letters, digits, `.`, `_` and `-` become `_`, and leading dots are dropped, so
+  `D1.1` stays `D1.1` and `a/b` becomes `a_b`. The grouping folder name gets the same
+  cleaning.
+
+Rows with no group are dropped from that grouping only: a date that does not parse,
+or a blank, `NA` or `unassigned` value. A grouping whose column is missing from a
+program's line list is skipped for that program and logged as
+`group_by_column_missing` with the subtypes affected; its existing outputs are kept.
+
+### Outputs
+
+```
+<root>/<program>/groups/<subtype>/<group_by>/<label>/<VCF name> -> matched VCF
+<root>/<program>/groups/<subtype>/<group_by>/<label>/sha256.txt                # shasum -a 256 -c sha256.txt checks it
+<root>/<program>/outputs/<subtype>/<group_by>/<SEGMENT>/<ref>/<label>.vcf.gz         # one column per sample
+<root>/<program>/outputs/<subtype>/<group_by>/<SEGMENT>/<ref>/<label>.pooled.vcf.gz  # one column named <label>
+```
+
+For example, `seasonal/outputs/H1N1/epiweek/HA/MW626062.1/2026-epiweek44.pooled.vcf.gz`.
+`<ref>` is the VCF name's second `__` token, the segment's reference accession and
+its `CHROM`, so each `<SEGMENT>/<ref>/` folder holds one coordinate system. A sample
+is in a folder only if it has a VCF for that segment against that reference. When
+`subtype_db` points a subtype at a new bundle, new results land in a sibling `<ref>/`
+folder. Each output has a `.csi` index.
+
+### Updates and removal
+
+Each pass relinks every staging folder to its group's VCFs, across all segments and
+references, and hashes them. A group is merged again when the hashes differ from
+`sha256.txt`, or when any of its outputs or indexes is missing.
+
+- `sha256.txt` is written only after a merge succeeds, so a failed group is retried
+  next pass, and one group's failure does not stop the others.
+- New outputs are built in a hidden `.merge-*` folder and moved into place once all
+  are indexed.
+- A merge deletes the label's outputs from any other `<SEGMENT>/<ref>/` folder under
+  its grouping, covering a lost segment and a reference switch, and removes folders
+  left empty.
+
+A group whose staging folder exists but that now has no VCFs, or has dropped out of
+its line list, has its staging folder and outputs deleted and is logged as
+`vcf_group_removed`. It is built again if it returns. Removal covers only the
+subtype and grouping pairs in `programs` whose column is in the newest line list, so
+a subtype or grouping taken out of `programs` keeps its outputs until they are deleted
+by hand. Nothing is deleted for a program whose line list is
+missing (`line_list_not_found`) or whose pass finds no group with VCFs
+(`vcf_groups_empty`), since that points to a missing file or VCF path.
+`vcf_groups_complete` gives each program's group counts per `<subtype>/<grouping>` and the number
+of listed samples with no VCF.
+
+### Merging and pooling
+
+Each `<SEGMENT>/<ref>/` folder's VCFs are merged with `bcftools merge -m none`.
+
+- Different ALTs at one position stay on separate rows.
+- A sample without a variant has a missing (`.`) genotype.
+- Merged `ANN` comes from the first sample carrying the variant. A sample with a
+  second change in the same codon can have a different amino acid, so read amino
+  acids from the per-sample VCFs.
+
+The pooled VCF has one `FORMAT` column:
+
+- `GT` is `1`.
+- `DP`, `AD`, `RO` and `AO` are summed over the folder's samples. A sample without
+  the variant counts as one reference observation, so `AO/DP` is the fraction of the
+  group's samples with that segment carrying it.
+- A sample carrying a different ALT at that position adds nothing.
+- `QR`, `QA`, `GL` and `GQ` are copied from the first carrier.
+- `INFO` is left as merged, so `INFO/AF` stays at 1.
+- A sample carrying a deletion over an SNV's position still counts as reference
+  at that SNV.
 
 ## Directory conventions
 
@@ -161,8 +321,9 @@ run directory after its marker is written will not be noticed.
 | `core.py` | `find_runs()` (discovery and gating), `analyze_run()` |
 | `pre_analysis.py` | Run summary to sample sheet |
 | `analysis.py` | Prepare, build and run each pipeline's `nextflow run` command |
-| `post_analysis.py` | Collect fluscan tables, write the status CSV |
+| `post_analysis.py` | Collect fluscan tables, write the status CSV, start the VCF group merge |
 | `parsers.py` | CSV helpers |
+| `submodules/vcf_group_merge.py` | VCF groups |
 
 ## Tests
 
@@ -170,3 +331,5 @@ run directory after its marker is written will not be noticed.
 PYTHONPATH=. python -m pytest tests
 bash tests/test_sync_nextcloud_batches.sh
 ```
+
+The end-to-end VCF group tests are skipped when `bcftools` is not on `PATH`.

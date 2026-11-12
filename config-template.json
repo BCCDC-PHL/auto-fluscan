@@ -48,5 +48,18 @@
                 "emit_no_mature_vcf": null
             }
         }
-    ]
+    ],
+    "submodule_params": {
+        "vcf_group_merge": {
+            "root": "/path/to/vcf_groups",
+            "programs": {
+                "seasonal": {
+                    "H1N1": ["epiweek", "Nextclade_subclade"]
+                },
+                "avian": {
+                    "H5N1": ["epiweek", "GenoFLU_Genotype"]
+                }
+            }
+        }
+    }
 }

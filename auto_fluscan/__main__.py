@@ -11,6 +11,7 @@ import traceback
 
 import auto_fluscan.config
 import auto_fluscan.core as core
+from auto_fluscan import post_analysis
 
 DEFAULT_SCAN_INTERVAL_SECONDS = 3600.0
 
@@ -42,7 +43,10 @@ def _load_config_or_none(config_path):
 
 
 def scan_once(config, dry_run=False):
-    """Run one discovery + analysis cycle over every workflow, stopping at the first failed fluscan run."""
+    """
+    Run one discovery + analysis cycle over every workflow, stopping at the first
+    failed fluscan run, then the optional VCF group merge across all workflows.
+    """
     workflows = [{**config, **workflow} for workflow in config['workflows']]
     if not dry_run:
         for workflow in workflows:
@@ -56,6 +60,10 @@ def scan_once(config, dry_run=False):
                     return
             except Exception:
                 logging.error(json.dumps({"event_type": "run_failed", "workflow": workflow['name'], "run_id": run['run_id'], "error": traceback.format_exc()}))
+    try:
+        post_analysis.merge_vcf_groups(config, dry_run=dry_run)
+    except Exception:
+        logging.error(json.dumps({"event_type": "vcf_group_merge_failed", "error": traceback.format_exc()}))
 
 
 def main():

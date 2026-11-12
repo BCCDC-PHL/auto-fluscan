@@ -13,11 +13,14 @@ urls = {Homepage = "https://github.com/BCCDC-PHL/auto-fluscan"}
 keywords = []
 dependencies = []
 
+[project.optional-dependencies]
+vcf-groups = ["epiweeks", "pandas"]
+
 [project.scripts]
 auto-fluscan = "auto_fluscan.__main__:main"
 
 [tool.setuptools]
-packages = ["auto_fluscan"]
+packages = ["auto_fluscan", "auto_fluscan.submodules"]
 include-package-data = true
 zip-safe = false
 

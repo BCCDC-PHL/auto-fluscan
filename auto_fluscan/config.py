@@ -9,6 +9,7 @@ the code can read keys directly.
 import json
 import logging
 import os
+import re
 
 from auto_fluscan import analysis
 
@@ -40,6 +41,7 @@ REQUIRED_KEYS = (
     "pipelines",
 )
 REQUIRED_WORKFLOW_KEYS = ("name", "nfflu_summary_dir", "analysis_output_dir", "summary_output_dir")
+VCF_GROUP_MERGE_KEYS = ("root", "programs")
 
 
 def load_config(config_path: str) -> dict:
@@ -47,9 +49,12 @@ def load_config(config_path: str) -> dict:
     Load the JSON config from ``config_path``, apply defaults, validate required
     keys, and expand the excluded-runs list.
 
-    :raises KeyError: if a required top-level or workflow key is missing.
-    :raises ValueError: if two workflows share a name or output dir, or the
-        pipelines lack fluscan-nf or include one with no prepare function.
+    :raises KeyError: if a required top-level, workflow or enabled submodule key is missing.
+    :raises ValueError: if two workflows share a name or output dir, the pipelines
+        lack fluscan-nf or include one with no prepare function, or
+        ``submodule_params.vcf_group_merge`` has an unknown key, a program name that is
+        not a folder name, a program that is not a map of subtypes to non-empty lists of
+        groupings, or a subtype that is not a ``subtype_db`` key.
     """
     with open(config_path, 'r') as f:
         config = json.load(f)
@@ -60,6 +65,10 @@ def load_config(config_path: str) -> dict:
     missing = [key for key in REQUIRED_KEYS if key not in config]
     missing += [f"workflows[{i}].{key}" for i, workflow in enumerate(config.get('workflows', []))
                 for key in REQUIRED_WORKFLOW_KEYS if key not in workflow]
+    vcf_group_merge = config.get('submodule_params', {}).get('vcf_group_merge')
+    if vcf_group_merge is not None:
+        missing += [f"submodule_params.vcf_group_merge.{key}" for key in VCF_GROUP_MERGE_KEYS
+                    if not vcf_group_merge.get(key)]
     if missing:
         logging.error(json.dumps({
             "event_type": "config_missing_required_keys",
@@ -67,6 +76,27 @@ def load_config(config_path: str) -> dict:
             "missing_keys": missing,
         }))
         raise KeyError(f"Config is missing required keys: {missing}")
+
+    if vcf_group_merge is not None:
+        unknown = sorted(set(vcf_group_merge) - set(VCF_GROUP_MERGE_KEYS))
+        if unknown:
+            raise ValueError(f"Unknown submodule_params.vcf_group_merge keys: {unknown}")
+        programs = vcf_group_merge['programs']
+        if not isinstance(programs, dict):
+            raise ValueError(f"submodule_params.vcf_group_merge.programs must map program names to subtypes: {programs!r}")
+        for program, subtypes in programs.items():
+            if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", program):
+                raise ValueError(f"submodule_params.vcf_group_merge program names must be folder names: {program!r}")
+            if not (isinstance(subtypes, dict) and subtypes and all(
+                    isinstance(names, list) and names and all(isinstance(name, str) for name in names)
+                    for names in subtypes.values())):
+                raise ValueError(f"submodule_params.vcf_group_merge.programs.{program} must map subtypes "
+                                 f"to non-empty lists of groupings: {subtypes!r}")
+        # pre_analysis routes on the exact key, so a subtype spelled otherwise would never have VCFs.
+        known = {subtype for scope in (config, *config['workflows']) for subtype in scope.get('subtype_db', {})}
+        unknown = sorted({subtype for subtypes in programs.values() for subtype in subtypes} - known)
+        if unknown:
+            raise ValueError(f"submodule_params.vcf_group_merge subtypes not in any subtype_db: {unknown}")
 
     for key in ('name', 'analysis_output_dir', 'summary_output_dir'):
         values = [workflow[key] for workflow in config['workflows']]
