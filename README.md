@@ -299,13 +299,15 @@ environment. `flock -n` makes a run that overlaps the next tick exit rather than
 queue behind it.
 
 Each run lists the remote (path and size of every file) and compares it to the
-listing saved in `$LOCAL/.remote_listing`. Any change resets the count in
-`$LOCAL/.stable_rounds`. Once the listing has been unchanged for `SETTLE_ROUNDS`
-consecutive checks (default 2), the upload counts as finished: `rclone copy` runs,
-and every run directory without one gets a `transfer_complete.json` holding the
-time and its file count. With `*/10` and the default, the remote must stay quiet
-for 20 minutes. The listing covers the whole remote, so a new upload in any run
-directory delays copying all of them until it settles.
+listing the previous run saved in `$LOCAL/.remote_listing`. An unchanged listing is
+the upload-finished signal, so the cron interval sets how long the remote must stay
+quiet before anything is copied: `*/10` requires ten to twenty minutes with no file
+added or grown. Only then does `rclone copy` run, and every run directory without
+one gets a `transfer_complete.json` holding the time and its file count. There is
+no manifest to verify against, so a run marked while the uploader was paused stays
+marked; set the cron interval longer than the uploader's longest gap between files.
+The listing covers the whole remote, so a new upload in any run directory delays
+copying all of them until it settles.
 
 `copy` rather than `bisync` or `sync`: the transfer is one-way, and the marker is
 written inside the destination tree. A bidirectional run would push the marker back

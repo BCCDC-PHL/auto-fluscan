@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Drive sync_nextcloud_batches.sh against a stub rclone: the remote listing must hold
-# steady for SETTLE_ROUNDS checks before anything is copied and marked complete.
+# Drive sync_nextcloud_batches.sh against a stub rclone: a changed remote listing must
+# not copy, an unchanged one must copy and mark each run complete once.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -25,34 +25,32 @@ esac
 STUB
 chmod +x "$tmp/rclone"
 
-export RCLONE="$tmp/rclone" REMOTE=fake: LOCAL="$local_dir" SETTLE_ROUNDS=2
+export RCLONE="$tmp/rclone" REMOTE=fake: LOCAL="$local_dir"
 export STUB_REMOTE="$remote" STUB_COPIED="$tmp/copied" STUB_LISTING="$tmp/listing"
 tick() { bash "$script" >/dev/null; }
 fail() { echo "FAIL: $*"; exit 1; }
+marker="$local_dir/$run/transfer_complete.json"
 
 printf '%s/sample.consensus.fasta;10\n' "$run" > "$STUB_LISTING"
 tick
 [ ! -e "$STUB_COPIED" ] || fail "copied on first sight of a new listing"
 
+# Second run, listing unchanged: the upload has gone quiet, so copy and mark.
 tick
-[ ! -e "$STUB_COPIED" ] || fail "copied after 1 of 2 stable checks"
+[ -e "$STUB_COPIED" ] || fail "no copy after the listing held steady"
+grep -q '"num_files": 1' "$marker" || fail "marker missing or wrong count"
 
-tick
-[ -e "$STUB_COPIED" ] || fail "no copy after 2 stable checks"
-grep -q '"num_files": 1' "$local_dir/$run/transfer_complete.json" || fail "marker missing or wrong count"
-
-# A listing change resets the count: the next tick must wait again.
+# A changed listing waits one tick, then copies again.
 rm "$STUB_COPIED"
 printf '%s/sample.consensus.fasta;20\n' "$run" > "$STUB_LISTING"
 tick
 [ ! -e "$STUB_COPIED" ] || fail "copied on a changed listing"
 tick
-[ ! -e "$STUB_COPIED" ] || fail "count not reset after the listing changed"
+[ -e "$STUB_COPIED" ] || fail "no copy after the changed listing held steady"
 
-# SETTLE_ROUNDS=1 copies on the first unchanged check.
-rm -rf "$local_dir"/* "$local_dir"/.[!.]*
-SETTLE_ROUNDS=1 tick
-SETTLE_ROUNDS=1 tick
-[ -e "$STUB_COPIED" ] || fail "SETTLE_ROUNDS=1 did not copy on the second tick"
+# An existing marker is left as written.
+printf 'kept\n' > "$marker"
+tick
+[ "$(cat "$marker")" = kept ] || fail "rewrote an existing marker"
 
 echo PASS
