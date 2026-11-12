@@ -11,6 +11,13 @@
             "nfflu_summary_dir": "/path/to/auto-nfflu/external_nanopore/summary/outputs",
             "analysis_output_dir": "/path/to/fluscan/external_nanopore/analysis",
             "summary_output_dir": "/path/to/fluscan/external_nanopore/summary"
+        },
+        {
+            "name": "cfia_consensus",
+            "nfflu_summary_dir": "/path/to/cfia_consensus/fasta_by_run",
+            "analysis_output_dir": "/path/to/fluscan/cfia_consensus/analysis",
+            "summary_output_dir": "/path/to/fluscan/cfia_consensus/summary",
+            "input_marker": "transfer_complete.json"
         }
     ],
     "subtype_db": {
@@ -18,7 +25,7 @@
         "H1N1": "/path/to/fluscan/references/seasonal/h1n1/wisconsin588"
     },
     "run_id_regex": null,
-    "min_seconds_since_modified": 60,
+    "input_marker": "symlinks_complete.json",
     "analysis_work_dir": "/path/to/analysis/work",
     "excluded_runs_list": "/path/to/excluded_runs.txt",
     "scan_interval_seconds": 3600,

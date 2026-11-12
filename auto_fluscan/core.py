@@ -54,18 +54,11 @@ def _newest_mtime(paths):
     return max(os.lstat(p).st_mtime for p in paths)
 
 
-def _is_quiescent(paths, min_seconds_since_modified):
-    """True if the most recently modified path is older than the threshold."""
-    if min_seconds_since_modified <= 0:
-        return True
-    return datetime.datetime.now().timestamp() - _newest_mtime(paths) >= min_seconds_since_modified
-
-
 def find_runs(config):
     """
     Yield a run dict for each ``<nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv``
-    that passes the filters, has a pipeline with no output dir yet, and has stopped
-    changing. A failed or interrupted pipeline keeps its output dir without a
+    that passes the filters, has its ``input_marker`` file, and has a pipeline with
+    no output dir yet. A failed or interrupted pipeline keeps its output dir without a
     completion marker, so the run waits for someone to delete it instead of
     re-running every scan.
     """
@@ -89,8 +82,12 @@ def find_runs(config):
         if run_id in config['excluded_runs']:
             logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "excluded"}))
             continue
+        input_marker_path = os.path.join(entry.path, config['input_marker'])
+        if not os.path.isfile(input_marker_path):
+            logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "input_not_ready", "input_marker_path": input_marker_path}))
+            continue
 
-        # The collector writes the run summary before the FASTA symlinks, so watch both.
+        # A re-collection rewrites the run summary and the FASTA symlinks, so watch both.
         watched = [run_summary_path] + glob.glob(os.path.join(entry.path, '*.consensus.fasta'))
 
         output_dirs = [analysis.pipeline_output_dir(config, run_id, p) for p in config['pipelines']]
@@ -104,10 +101,6 @@ def find_runs(config):
                 logging.warning(json.dumps({"event_type": "upstream_changed_since_analysis", "run_id": run_id, "marker_path": marker_path}))
             else:
                 logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "already_complete"}))
-            continue
-
-        if not _is_quiescent(watched, config['min_seconds_since_modified']):
-            logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "not_quiescent"}))
             continue
 
         logging.info(json.dumps({"event_type": "run_found", "run_id": run_id}))

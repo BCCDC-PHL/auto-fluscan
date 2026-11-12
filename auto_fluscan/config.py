@@ -16,7 +16,7 @@ from auto_fluscan import analysis
 # Defaults applied for any key the user omits from the config file.
 DEFAULTS = {
     "run_id_regex": None,                    # optional filter on run directory names
-    "min_seconds_since_modified": 60,        # quiescence guard against a summary still being written
+    "input_marker": "symlinks_complete.json",  # file in each run folder that says it is ready; a workflow may override
     "scan_interval_seconds": 3600,
     "analyze_runs_in_reverse_order": True,
     "delete_work_dir": True,

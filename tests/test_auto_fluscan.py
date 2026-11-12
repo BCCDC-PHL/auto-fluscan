@@ -22,7 +22,7 @@ def _config(tmp_path):
         "subtype_db": {"H5N1": "/refs/gsgd", "H1N1": "/refs/wisconsin588"},
         "run_id_regex": None,
         "excluded_runs": [],
-        "min_seconds_since_modified": 0,
+        "input_marker": "symlinks_complete.json",
         "analyze_runs_in_reverse_order": True,
         "analysis_work_dir": str(tmp_path / "work"),
         "delete_work_dir": True,
@@ -50,6 +50,7 @@ def _summary_folder(tmp_path, summary_dir_name="nfflu_summary"):
         target = tmp_path / f"{fastq_id}.consensus.fasta"
         target.write_text(">x_HA\nACGT\n")
         os.symlink(target, run_dir / f"{fastq_id}.consensus.fasta")
+    (run_dir / "symlinks_complete.json").write_text("{}\n")
     (tmp_path / summary_dir_name / "not_a_run").mkdir()
 
 
@@ -164,6 +165,26 @@ def test_failed_run_is_not_retried(tmp_path, caplog):
 
     assert list(core.find_runs(config)) == []
     assert "previous_analysis_incomplete" in caplog.text
+
+
+def test_run_without_input_marker_waits(tmp_path, caplog):
+    config = _config(tmp_path)
+    _summary_folder(tmp_path)
+    os.remove(tmp_path / "nfflu_summary" / RUN_ID / "symlinks_complete.json")
+    caplog.set_level("DEBUG")
+
+    assert list(core.find_runs(config)) == []
+    assert "input_not_ready" in caplog.text
+
+
+def test_workflow_input_marker_override(tmp_path):
+    config = _config(tmp_path)
+    config["input_marker"] = "transfer_complete.json"
+    _summary_folder(tmp_path)
+    assert list(core.find_runs(config)) == []
+
+    (tmp_path / "nfflu_summary" / RUN_ID / "transfer_complete.json").write_text("{}\n")
+    assert [run["run_id"] for run in core.find_runs(config)] == [RUN_ID]
 
 
 def test_upstream_change_after_analysis_is_flagged(tmp_path, monkeypatch, caplog):
