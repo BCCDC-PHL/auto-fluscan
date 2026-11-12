@@ -11,6 +11,7 @@ directory. For each sequencing run in a workflow it:
 1. Reads the run's summary folder written by auto-nfflu through
    [nfflu-results-collector](https://github.com/BCCDC-PHL/nfflu-results-collector):
    `<run_id>_run_summary.csv` plus one `<FastQID>.consensus.fasta` symlink per sample.
+   A run folder is read only once its `input_marker` file exists.
 2. Writes a fluscan-nf sample sheet (`ID,FASTA,DB`). Each isolate's final subtype call
    (the run summary's `subtype` column) picks its reference bundle from `subtype_db`.
 3. Runs each pipeline in `pipelines`, in order. The default list holds only
@@ -41,14 +42,15 @@ Copy `config-template.json` and edit the paths.
 
 | Key | Purpose |
 |-----|---------|
-| `workflows` | List of workflows to scan, in order. Each has the four keys below |
+| `workflows` | List of workflows to scan, in order. Each has the four required keys below and may set `input_marker` |
 | `workflows[].name` | Unique name, used in log events |
 | `workflows[].nfflu_summary_dir` | An auto-nfflu `summary_output_dir`: one `<run_id>/` folder per run |
 | `workflows[].analysis_output_dir` | Unique per workflow: sample sheets, Nextflow logs and pipeline output, one `<run_id>/` folder per run |
 | `workflows[].summary_output_dir` | Unique per workflow: collected tables and status CSV, one `<run_id>/` folder per run |
+| `workflows[].input_marker` | Overrides the top-level `input_marker` for this workflow, e.g. `transfer_complete.json` for the `cfia_consensus` folders pulled from Nextcloud |
 | `subtype_db` | Subtype (as the run summary spells it, e.g. `H5N1`) to fluscan reference bundle root. One bundle per subtype |
 | `run_id_regex` | Optional filter on run folder names |
-| `min_seconds_since_modified` | A run is processed only once its run summary and FASTA links are this old. Default 60 |
+| `input_marker` | File a run folder must contain before it is read. Default `symlinks_complete.json`, which auto-nfflu writes after the run summary and FASTA symlinks |
 | `excluded_runs_list` | Optional file of run IDs to skip, one per line |
 | `analysis_work_dir` | Nextflow work directories |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
@@ -265,6 +267,7 @@ Per workflow:
 ```
 <nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv                 # input
 <nfflu_summary_dir>/<run_id>/<FastQID>.consensus.fasta                # input (collector symlinks)
+<nfflu_summary_dir>/<run_id>/<input_marker>                            # input ready, e.g. symlinks_complete.json
 <analysis_output_dir>/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA,DB; fluscan's run_name is <run_id>
 <analysis_output_dir>/<run_id>/<run_id>_<repo>.nextflow.log         # one per pipeline
 <analysis_output_dir>/<run_id>/<repo>-<minor>-output/                 # pipeline --outdir, e.g. fluscan-nf-1.1-output
@@ -307,7 +310,9 @@ one gets a `transfer_complete.json` holding the time and its file count. There i
 no manifest to verify against, so a run marked while the uploader was paused stays
 marked; set the cron interval longer than the uploader's longest gap between files.
 The listing covers the whole remote, so a new upload in any run directory delays
-copying all of them until it settles.
+copying all of them until it settles. Point a workflow's `nfflu_summary_dir` at
+`$LOCAL` with `"input_marker": "transfer_complete.json"`, as the `cfia_consensus`
+workflow in `config-template.json` does, so it waits for the marker.
 
 `copy` rather than `bisync` or `sync`: the transfer is one-way, and the marker is
 written inside the destination tree. A bidirectional run would push the marker back
