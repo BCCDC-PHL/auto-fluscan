@@ -20,8 +20,9 @@ MARKER=transfer_complete.json
 log() { printf '%s %s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$*"; }
 
 # Path and size of every remote file: a growing upload changes it, a finished one does not.
+# Sorted because rclone lists subdirectories in parallel, in no fixed order.
 # ponytail: one listing for the whole remote, so any new upload delays every run until it settles.
-listing=$("$RCLONE" lsf --recursive --format ps "$REMOTE")
+listing=$("$RCLONE" lsf --recursive --format ps "$REMOTE" | LC_ALL=C sort)
 
 if [ ! -f "$STATE" ] || [ "$listing" != "$(cat "$STATE")" ]; then
     printf '%s' "$listing" > "$STATE"
