@@ -187,6 +187,23 @@ def test_workflow_input_marker_override(tmp_path):
     assert [run["run_id"] for run in core.find_runs(config)] == [RUN_ID]
 
 
+def test_fixed_subtype_workflow_needs_no_run_summary(tmp_path):
+    config = {**_config(tmp_path), "fixed_subtype": "H5N1", "input_marker": "transfer_complete.json"}
+    run_dir = tmp_path / "nfflu_summary" / RUN_ID
+    run_dir.mkdir(parents=True)
+    for fastq_id in ("24-7712_WIN-AH-2024-FAV-0289-2-1C2d", "24-7716_IP175"):
+        (run_dir / f"{fastq_id}.consensus.fasta").write_text(">x_HA\nACGT\n")
+    (run_dir / "transfer_complete.json").write_text("{}\n")
+
+    [run] = core.find_runs(config)
+    isolates = pre_analysis.write_samplesheet(config, run)
+
+    assert [(i["FastQID"], i["subtype"], i["status"]) for i in isolates] == [
+        ("24-7712_WIN-AH-2024-FAV-0289-2-1C2d", "H5N1", "queued"), ("24-7716_IP175", "H5N1", "queued")]
+    assert [(r["ID"], r["DB"]) for r in parsers.read_csv(run["samplesheet_path"])] == [
+        ("24-7712_WIN-AH-2024-FAV-0289-2-1C2d", "/refs/gsgd"), ("24-7716_IP175", "/refs/gsgd")]
+
+
 def test_upstream_change_after_analysis_is_flagged(tmp_path, monkeypatch, caplog):
     config, run = _completed_run(tmp_path, monkeypatch)
     os.utime(os.path.join(run["output_dir"], core.COMPLETION_MARKER_FILENAME), (0, 0))
@@ -278,4 +295,13 @@ def test_config_rejects_shared_output_dirs(tmp_path):
     config_path = tmp_path / "config.json"
     config_path.write_text(json.dumps({**config, "workflows": config["workflows"] + [second]}))
     with pytest.raises(ValueError, match="summary_output_dir"):
+        config_module.load_config(str(config_path))
+
+
+def test_config_rejects_unmapped_fixed_subtype(tmp_path):
+    config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS}
+    workflow = {**config["workflows"][0], "fixed_subtype": "H7N9"}
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({**config, "workflows": [workflow]}))
+    with pytest.raises(ValueError, match="fixed_subtype"):
         config_module.load_config(str(config_path))

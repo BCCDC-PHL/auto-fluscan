@@ -48,6 +48,7 @@ Copy `config-template.json` and edit the paths.
 | `workflows[].analysis_output_dir` | Unique per workflow: sample sheets, Nextflow logs and pipeline output, one `<run_id>/` folder per run |
 | `workflows[].summary_output_dir` | Unique per workflow: collected tables and status CSV, one `<run_id>/` folder per run |
 | `workflows[].input_marker` | Overrides the top-level `input_marker` for this workflow, e.g. `transfer_complete.json` for the `cfia_consensus` folders pulled from Nextcloud |
+| `workflows[].fixed_subtype` | Optional, for a source that sends one subtype and no run summary, e.g. `H5N1` for `cfia_consensus`. Every `*.consensus.fasta` in a run folder is an isolate of this subtype, named by the file stem. Must be a `subtype_db` key |
 | `subtype_db` | Subtype (as the run summary spells it, e.g. `H5N1`) to fluscan reference bundle root. One bundle per subtype |
 | `run_id_regex` | Optional filter on run folder names |
 | `input_marker` | File a run folder must contain before it is read. Default `symlinks_complete.json`, which auto-nfflu writes after the run summary and FASTA symlinks |
@@ -265,8 +266,8 @@ The pooled VCF has one `FORMAT` column:
 Per workflow:
 
 ```
-<nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv                 # input
-<nfflu_summary_dir>/<run_id>/<FastQID>.consensus.fasta                # input (collector symlinks)
+<nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv                 # input; absent when fixed_subtype is set
+<nfflu_summary_dir>/<run_id>/<FastQID>.consensus.fasta                # input (collector symlinks, or partner files)
 <nfflu_summary_dir>/<run_id>/<input_marker>                            # input ready, e.g. symlinks_complete.json
 <analysis_output_dir>/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA,DB; fluscan's run_name is <run_id>
 <analysis_output_dir>/<run_id>/<run_id>_<repo>.nextflow.log         # one per pipeline
@@ -282,7 +283,7 @@ relative path (for example `aggregate/sample_ids.csv`,
 
 | Column | Meaning |
 |--------|---------|
-| `run_id`, `FastQID`, `subtype` | From the run summary |
+| `run_id`, `FastQID`, `subtype` | From the run summary, or the FASTA file stem and `fixed_subtype` |
 | `sample_id` | fluscan's cleaned sample ID, from its `aggregate/sample_ids.csv`; names the per-sample output folder |
 | `db` | Bundle root the isolate ran against |
 | `status` | `analysed`, `no_output` (sent to fluscan, no VCF from one or both branches), `skipped_no_db` or `skipped_no_fasta` |
