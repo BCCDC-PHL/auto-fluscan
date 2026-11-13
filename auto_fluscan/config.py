@@ -50,7 +50,8 @@ def load_config(config_path: str) -> dict:
     keys, and expand the excluded-runs list.
 
     :raises KeyError: if a required top-level, workflow or enabled submodule key is missing.
-    :raises ValueError: if two workflows share a name or output dir, the pipelines
+    :raises ValueError: if two workflows share a name or output dir, a workflow's
+        ``fixed_subtype`` is not in its ``subtype_db``, the pipelines
         lack fluscan-nf or include one with no prepare function, or
         ``submodule_params.vcf_group_merge`` has an unknown key, a program name that is
         not a folder name, a program that is not a map of subtypes to non-empty lists of
@@ -97,6 +98,11 @@ def load_config(config_path: str) -> dict:
         unknown = sorted({subtype for subtypes in programs.values() for subtype in subtypes} - known)
         if unknown:
             raise ValueError(f"submodule_params.vcf_group_merge subtypes not in any subtype_db: {unknown}")
+
+    unmapped = [workflow['name'] for workflow in config['workflows'] if 'fixed_subtype' in workflow
+                and workflow['fixed_subtype'] not in workflow.get('subtype_db', config['subtype_db'])]
+    if unmapped:
+        raise ValueError(f"Workflow fixed_subtype values not in subtype_db: {unmapped}")
 
     for key in ('name', 'analysis_output_dir', 'summary_output_dir'):
         values = [workflow[key] for workflow in config['workflows']]

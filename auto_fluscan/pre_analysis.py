@@ -4,9 +4,12 @@ Setup phase: turn a run summary into a fluscan-nf sample sheet.
 Each isolate's final subtype call from nfflu-results-collector (the run
 summary's ``subtype`` column) picks its reference bundle through the config's
 ``subtype_db`` map, and the collector's ``<FastQID>.consensus.fasta`` symlink
-is its input. fluscan-nf only ever sees bundle paths.
+is its input. A workflow with ``fixed_subtype`` (one partner, one subtype) has no
+run summary: every ``*.consensus.fasta`` in the run folder is an isolate of that
+subtype. fluscan-nf only ever sees bundle paths.
 """
 
+import glob
 import json
 import logging
 import os
@@ -19,11 +22,19 @@ def write_samplesheet(config, run, dry_run=False):
     Write ``run['samplesheet_path']`` (``ID,FASTA,DB``) for the isolates that have
     both a mapped subtype and a consensus FASTA.
 
-    :return: One dict per run-summary row, with ``status`` ``queued``,
+    :return: One dict per isolate, with ``status`` ``queued``,
         ``skipped_no_db`` or ``skipped_no_fasta``.
     """
+    fixed_subtype = config.get('fixed_subtype')
+    if fixed_subtype:
+        suffix = '.consensus.fasta'
+        source_rows = [{"FastQID": os.path.basename(path)[:-len(suffix)], "subtype": fixed_subtype}
+                       for path in sorted(glob.glob(os.path.join(run['summary_dir'], f'*{suffix}')))]
+    else:
+        source_rows = parsers.read_csv(run['run_summary_path'])
+
     isolates = []
-    for row in parsers.read_csv(run['run_summary_path']):
+    for row in source_rows:
         fastq_id = row['FastQID']
         subtype = row['subtype']
         db = config['subtype_db'].get(subtype, '')
