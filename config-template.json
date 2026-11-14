@@ -38,7 +38,7 @@
         "aggregate/sample_ids.csv",
         "*_fluscan-nf_nextflow_report.html",
         "*/nextclade/*_final.vcf",
-        "*/*/*_watchlist_hits.tsv"
+        "*/watchlist/*/*_watchlist_hits.tsv"
     ],
     "nextflow_path": "/path/to/nextflow",
     "nextflow_config_path": "/path/to/nextflow/configs",
@@ -48,7 +48,7 @@
     "pipelines": [
         {
             "name": "BCCDC-PHL/fluscan-nf",
-            "version": "v1.1.0",
+            "version": "v1.1.2",
             "profile": "conda",
             "nextflow_version": "24.10.6",
             "parameters": {
