@@ -26,8 +26,8 @@ column, one output per segment and reference.
 
 The core uses the Python standard library only, and the same structured-JSON
 logging as auto-nfflu. The VCF groups step also needs pandas, epiweeks and
-bcftools (all in `environment.yml`). It needs fluscan-nf v1.1.0 or later, which
-reads the `DB` column.
+bcftools (all in `environment.yml`). It needs fluscan-nf v1.1.1 or later, which
+reads the `DB` column and publishes watchlist hits under `<sample_id>/watchlist/<list>/`.
 
 ## Usage
 
@@ -279,7 +279,8 @@ Per workflow:
 
 The summary folder holds the fluscan-nf files matching `summary_globs`, at the same
 relative path (for example `aggregate/sample_ids.csv`,
-`<sample_id>/nextclade/<sample_id>_..._final.vcf`), plus `<run_id>_fluscan_status.csv`:
+`<sample_id>/nextclade/<sample_id>_..._final.vcf`,
+`<sample_id>/watchlist/<list>/<sample_id>_..._watchlist_hits.tsv`), plus `<run_id>_fluscan_status.csv`:
 
 | Column | Meaning |
 |--------|---------|

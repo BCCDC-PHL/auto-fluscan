@@ -26,7 +26,7 @@ DEFAULTS = {
         "aggregate/sample_ids.csv",
         "*_fluscan-nf_nextflow_report.html",
         "*/nextclade/*_final.vcf",
-        "*/*/*_watchlist_hits.tsv",
+        "*/watchlist/*/*_watchlist_hits.tsv",
     ],
 }
 

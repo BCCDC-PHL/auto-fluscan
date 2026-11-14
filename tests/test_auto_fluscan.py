@@ -94,12 +94,14 @@ def test_samplesheet_and_status(tmp_path):
     for branch in ("paftools", "nextclade"):
         os.makedirs(os.path.join(run["output_dir"], "S1", branch))
         open(os.path.join(run["output_dir"], "S1", branch, f"S1__ref__H5N1__HA_{branch}_final.vcf"), "w").close()
-        open(os.path.join(run["output_dir"], "S1", branch, "S1_HA_nai_watchlist_hits.tsv"), "w").close()
+    os.makedirs(os.path.join(run["output_dir"], "S1", "watchlist", "nai"))
+    for tag in ("pf", "nc"):
+        open(os.path.join(run["output_dir"], "S1", "watchlist", "nai", f"S1_HA_nai_{tag}_watchlist_hits.tsv"), "w").close()
 
     post_analysis.collect_results(config, run, isolates)
     summary_dir = os.path.join(config["summary_output_dir"], RUN_ID)
     for rel_path in ("aggregate/sample_ids.csv", "S1/nextclade/S1__ref__H5N1__HA_nextclade_final.vcf",
-                     "S1/nextclade/S1_HA_nai_watchlist_hits.tsv", "S1/paftools/S1_HA_nai_watchlist_hits.tsv"):
+                     "S1/watchlist/nai/S1_HA_nai_nc_watchlist_hits.tsv", "S1/watchlist/nai/S1_HA_nai_pf_watchlist_hits.tsv"):
         assert os.path.exists(os.path.join(summary_dir, rel_path))
     assert not os.path.exists(os.path.join(summary_dir, "S1/paftools/S1__ref__H5N1__HA_paftools_final.vcf"))
     status = parsers.read_csv(os.path.join(summary_dir, f"{RUN_ID}_fluscan_status.csv"))
