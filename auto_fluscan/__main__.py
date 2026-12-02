@@ -45,7 +45,8 @@ def _load_config_or_none(config_path):
 def scan_once(config, dry_run=False):
     """
     Run one discovery + analysis cycle over every workflow, stopping at the first
-    failed fluscan run, then the optional VCF group merge across all workflows.
+    failed fluscan run, then the optional VCF group merge and file collections
+    across all workflows.
     """
     workflows = [{**config, **workflow} for workflow in config['workflows']]
     if not dry_run:
@@ -64,6 +65,7 @@ def scan_once(config, dry_run=False):
         post_analysis.merge_vcf_groups(config, dry_run=dry_run)
     except Exception:
         logging.error(json.dumps({"event_type": "vcf_group_merge_failed", "error": traceback.format_exc()}))
+    post_analysis.collect_files(config, dry_run=dry_run)
 
 
 def main():

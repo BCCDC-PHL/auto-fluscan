@@ -1,5 +1,6 @@
 """
-Post-processing phase: collect fluscan-nf outputs into the summary directory.
+Post-processing phase: collect fluscan-nf outputs into the summary directory, and
+start the VCF group merge and file collections.
 
 Missing files are logged, not fatal, so a partial fluscan run still yields a
 status row for every isolate in the run summary.
@@ -10,8 +11,10 @@ import json
 import logging
 import os
 import shutil
+import traceback
 
 from auto_fluscan import parsers
+from auto_fluscan.submodules import collect_files as collect_files_module
 
 # Where collect_results puts fluscan's Nextclade VCFs, under each workflow's summary_output_dir.
 SUMMARY_VCF_GLOB = os.path.join("*", "*", "nextclade", "*_nc_final.vcf")
@@ -81,6 +84,18 @@ def merge_vcf_groups(config, dry_run=False):
     # Imported here so pandas and epiweeks are needed only when the submodule is enabled.
     from auto_fluscan.submodules import vcf_group_merge
     vcf_group_merge.merge_vcf_groups(**params, vcf_globs=vcf_globs)
+
+
+def collect_files(config, dry_run=False):
+    """Run each collection in ``submodule_params.collect_files``; one failure does not stop the others."""
+    for collection in config.get('submodule_params', {}).get('collect_files', []):
+        if dry_run:
+            logging.info(json.dumps({"event_type": "collect_files_planned", **collection}))
+            continue
+        try:
+            collect_files_module.collect_files(**collection)
+        except Exception:
+            logging.error(json.dumps({"event_type": "collect_files_failed", "output": collection['output'], "error": traceback.format_exc()}))
 
 
 def _write_status_csv(run, isolates, status_csv_path):

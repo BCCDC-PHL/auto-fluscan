@@ -42,6 +42,7 @@ REQUIRED_KEYS = (
 )
 REQUIRED_WORKFLOW_KEYS = ("name", "nfflu_summary_dir", "analysis_output_dir", "summary_output_dir")
 VCF_GROUP_MERGE_KEYS = ("root", "programs")
+COLLECT_FILES_REQUIRED_KEYS = ("input", "output")
 
 
 def load_config(config_path: str) -> dict:
@@ -55,7 +56,11 @@ def load_config(config_path: str) -> dict:
         lack fluscan-nf or include one with no prepare function, or
         ``submodule_params.vcf_group_merge`` has an unknown key, a program name that is
         not a folder name, a program that is not a map of subtypes to non-empty lists of
-        groupings, or a subtype that is not a ``subtype_db`` key.
+        groupings, or a subtype that is not a ``subtype_db`` key; or
+        ``submodule_params.collect_files`` is not a list of objects, or one has an
+        unknown key, a ``format`` other than ``csv`` or ``tsv``, an ``input`` that is
+        neither a string nor a non-empty list of strings, an input or output not
+        ending in ``.csv`` or ``.tsv``, or an output another collection shares.
     """
     with open(config_path, 'r') as f:
         config = json.load(f)
@@ -70,6 +75,12 @@ def load_config(config_path: str) -> dict:
     if vcf_group_merge is not None:
         missing += [f"submodule_params.vcf_group_merge.{key}" for key in VCF_GROUP_MERGE_KEYS
                     if not vcf_group_merge.get(key)]
+    collections = config.get('submodule_params', {}).get('collect_files')
+    if collections is not None:
+        if not (isinstance(collections, list) and all(isinstance(c, dict) for c in collections)):
+            raise ValueError(f"submodule_params.collect_files must be a list of objects: {collections!r}")
+        missing += [f"submodule_params.collect_files[{i}].{key}" for i, collection in enumerate(collections)
+                    for key in COLLECT_FILES_REQUIRED_KEYS if key not in collection]
     if missing:
         logging.error(json.dumps({
             "event_type": "config_missing_required_keys",
@@ -98,6 +109,27 @@ def load_config(config_path: str) -> dict:
         unknown = sorted({subtype for subtypes in programs.values() for subtype in subtypes} - known)
         if unknown:
             raise ValueError(f"submodule_params.vcf_group_merge subtypes not in any subtype_db: {unknown}")
+
+    if collections is not None:
+        for i, collection in enumerate(collections):
+            name = f"submodule_params.collect_files[{i}]"
+            unknown = sorted(set(collection) - set(COLLECT_FILES_REQUIRED_KEYS) - {'format'})
+            if unknown:
+                raise ValueError(f"Unknown {name} keys: {unknown}")
+            if collection.get('format', 'tsv') not in ('csv', 'tsv'):
+                raise ValueError(f"{name}.format must be csv or tsv: {collection['format']!r}")
+            inputs = collection['input']
+            if isinstance(inputs, str):
+                inputs = [inputs]
+            elif not (isinstance(inputs, list) and inputs and all(isinstance(p, str) for p in inputs)):
+                raise ValueError(f"{name}.input must be a glob or a non-empty list of paths: {inputs!r}")
+            not_flat = [p for p in [*inputs, collection['output']]
+                        if not (isinstance(p, str) and p.lower().endswith(('.csv', '.tsv')))]
+            if not_flat:
+                raise ValueError(f"{name} input and output must end in .csv or .tsv: {not_flat}")
+        outputs = [os.path.abspath(c['output']) for c in collections]
+        if len(set(outputs)) != len(outputs):
+            raise ValueError(f"submodule_params.collect_files outputs must be unique: {outputs}")
 
     unmapped = [workflow['name'] for workflow in config['workflows'] if 'fixed_subtype' in workflow
                 and workflow['fixed_subtype'] not in workflow.get('subtype_db', config['subtype_db'])]
