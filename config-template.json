@@ -68,6 +68,17 @@
                     "H5N1": ["epiweek", "GenoFLU_Genotype"]
                 }
             }
-        }
+        },
+        "collect_files": [
+            {
+                "input": "/path/to/fluscan/*/summary/*/*/flumut/*_flumut_markers.tsv",
+                "output": "/path/to/collected/flumut_markers.tsv"
+            },
+            {
+                "input": ["/path/to/run1_genoflu.csv", "/path/to/run2_genoflu.csv"],
+                "output": "/path/to/collected/genoflu.csv",
+                "format": "csv"
+            }
+        ]
     }
 }

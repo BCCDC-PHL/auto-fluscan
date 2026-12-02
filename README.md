@@ -22,7 +22,9 @@ directory. For each sequencing run in a workflow it:
 After every workflow, the optional [VCF groups](#vcf-groups) step merges
 consensus VCFs across runs and workflows into line-list groups for each configured
 program, such as seasonal and avian, by subtype, then epiweek or another line-list
-column, one output per segment and reference.
+column, one output per segment and reference. Then any configured
+[file collections](#file-collections) concatenate CSV or TSV files, such as
+per-sample flumut tables, into one file each.
 
 The core uses the Python standard library only, and the same structured-JSON
 logging as auto-nfflu. The VCF groups step also needs pandas, epiweeks and
@@ -69,6 +71,10 @@ Copy `config-template.json` and edit the paths.
 | `submodule_params.vcf_group_merge` | Optional; its presence turns on [VCF groups](#vcf-groups). Both keys below are required |
 | `submodule_params.vcf_group_merge.root` | Existing folder holding one `<program>/` folder per program |
 | `submodule_params.vcf_group_merge.programs` | Program name (its folder name) to `{subtype: [grouping, ...]}`. Each subtype must be a `subtype_db` key; each grouping is `epiweek` or a line-list column such as `Nextclade_subclade`. See [Subtypes and groupings](#subtypes-and-groupings) |
+| `submodule_params.collect_files` | Optional list of [file collections](#file-collections), each with the keys below |
+| `submodule_params.collect_files[].input` | A glob (`**` allowed) or a list of paths. Each must end in `.csv` or `.tsv` |
+| `submodule_params.collect_files[].output` | The collected file, ending in `.csv` or `.tsv`. Unique across collections |
+| `submodule_params.collect_files[].format` | Optional, `tsv` (default) or `csv`: the delimiter for reading the inputs and writing the output |
 
 Any other top-level key set inside a workflow, such as `subtype_db`, overrides it
 for that workflow.
@@ -261,6 +267,38 @@ The pooled VCF has one `FORMAT` column:
 - A sample carrying a deletion over an SNV's position still counts as reference
   at that SNV.
 
+## File collections
+
+Each entry in `submodule_params.collect_files` concatenates CSV or TSV files into one
+output with a single header. Collections run once per scan, after the VCF group merge,
+and are skipped when a scan stops at a failed run. They also run by hand:
+
+```
+python -m auto_fluscan.submodules.collect_files -c config.json
+```
+
+```json
+"collect_files": [
+    {"input": "/path/to/fluscan/*/summary/*/*/flumut/*_flumut_markers.tsv",
+     "output": "/path/to/collected/flumut_markers.tsv"},
+    {"input": ["/path/to/run1_genoflu.csv", "/path/to/run2_genoflu.csv"],
+     "output": "/path/to/collected/genoflu.csv", "format": "csv"}
+]
+```
+
+- A glob's matches are read in sorted path order. A list is read in its own order,
+  and a listed path that does not exist is logged as `collect_input_missing` and skipped.
+  The output is never read as one of its own inputs.
+- Rows are copied as they are, with no added columns and no de-duplication.
+- Every input must have the same header, in the same column order, as the first.
+  A mismatch fails that collection (`collect_files_failed`), keeps its previous
+  output, and does not stop the other collections. Zero-byte inputs are skipped.
+- With no inputs, the collection logs `collect_files_empty` and keeps any previous output.
+- The output is written beside itself to a hidden `.collect-*.tmp` file and then moved into
+  place, so a reader never sees a partial file. Its folder is created if missing.
+- Only CSV and TSV files are collected. Loading the config fails for an input or output
+  that does not end in `.csv` or `.tsv`, which keeps VCFs out.
+
 ## Directory conventions
 
 Per workflow:
@@ -330,9 +368,10 @@ run directory after its marker is written will not be noticed.
 | `core.py` | `find_runs()` (discovery and gating), `analyze_run()` |
 | `pre_analysis.py` | Run summary to sample sheet |
 | `analysis.py` | Prepare, build and run each pipeline's `nextflow run` command |
-| `post_analysis.py` | Collect fluscan tables, write the status CSV, start the VCF group merge |
+| `post_analysis.py` | Collect fluscan tables, write the status CSV, start the VCF group merge and file collections |
 | `parsers.py` | CSV helpers |
 | `submodules/vcf_group_merge.py` | VCF groups |
+| `submodules/collect_files.py` | File collections |
 
 ## Tests
 
