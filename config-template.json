@@ -21,10 +21,7 @@
             "fixed_subtype": "H5N1"
         }
     ],
-    "subtype_db": {
-        "H5N1": "/path/to/fluscan/references/current/gsgd",
-        "H1N1": "/path/to/fluscan/references/seasonal/h1n1/wisconsin588"
-    },
+    "db_dir": "/path/to/fluscan/references/db_dir",
     "run_id_regex": null,
     "input_marker": "symlinks_complete.json",
     "analysis_work_dir": "/path/to/analysis/work",
@@ -36,6 +33,8 @@
         "aggregate/consensus_qc_summary.tsv",
         "aggregate/paftools_qc_summary.tsv",
         "aggregate/sample_ids.csv",
+        "aggregate/db_selection.tsv",
+        "aggregate/genoflu_summary.tsv",
         "*_fluscan-nf_nextflow_report.html",
         "*/nextclade/*_final.vcf",
         "*/watchlist/*/*_watchlist_hits.tsv"
@@ -48,7 +47,7 @@
     "pipelines": [
         {
             "name": "BCCDC-PHL/fluscan-nf",
-            "version": "v1.1.2",
+            "version": "v1.2.0",
             "profile": "conda",
             "nextflow_version": "24.10.6",
             "parameters": {
@@ -75,9 +74,8 @@
                 "output": "/path/to/collected/flumut_markers.tsv"
             },
             {
-                "input": ["/path/to/run1_genoflu.csv", "/path/to/run2_genoflu.csv"],
-                "output": "/path/to/collected/genoflu.csv",
-                "format": "csv"
+                "input": "/path/to/fluscan/*/summary/*/aggregate/genoflu_summary.tsv",
+                "output": "/path/to/collected/genoflu_summary.tsv"
             }
         ]
     }

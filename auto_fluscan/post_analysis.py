@@ -102,26 +102,37 @@ def _write_status_csv(run, isolates, status_csv_path):
     run_id = run['run_id']
     output_dir = run['output_dir']
 
-    # fluscan cleans each ID into its own sample_id; sample_ids.csv records the mapping.
-    sample_ids_path = os.path.join(output_dir, 'aggregate', 'sample_ids.csv')
+    # fluscan cleans each ID into its own sample_id and records it, with the bundle it chose
+    # (blank when not analysed), in sample_ids.csv; db_selection.tsv says why a bundle was or was not chosen.
+    aggregate_dir = os.path.join(output_dir, 'aggregate')
+    sample_ids_path = os.path.join(aggregate_dir, 'sample_ids.csv')
     sample_ids = {}
     if os.path.exists(sample_ids_path):
-        sample_ids = {row['input_id']: row['sample_id'] for row in parsers.read_csv(sample_ids_path)}
+        sample_ids = {row['input_id']: row for row in parsers.read_csv(sample_ids_path)}
+    selection_path = os.path.join(aggregate_dir, 'db_selection.tsv')
+    selections = {}
+    if os.path.exists(selection_path):
+        selections = {row['sample_id']: row['status'] for row in parsers.read_csv(selection_path, delimiter='\t')}
 
     status_rows = []
     for isolate in isolates:
-        sample_id = sample_ids.get(isolate['FastQID'], '')
+        fluscan_row = sample_ids.get(isolate['FastQID'], {})
+        sample_id = fluscan_row.get('sample_id', '')
+        db = fluscan_row.get('db', '')
         paftools_vcfs = len(glob.glob(os.path.join(output_dir, sample_id, 'paftools', '*_final.vcf'))) if sample_id else 0
         nextclade_vcfs = len(glob.glob(os.path.join(output_dir, sample_id, 'nextclade', '*_final.vcf'))) if sample_id else 0
         status = isolate['status']
-        if status == 'queued':
+        if status == 'queued' and sample_id and not db:
+            status = 'unassigned'
+        elif status == 'queued':
             status = 'analysed' if paftools_vcfs and nextclade_vcfs else 'no_output'
         status_rows.append({
             "run_id": run_id,
             "FastQID": isolate['FastQID'],
             "sample_id": sample_id,
             "subtype": isolate['subtype'],
-            "db": isolate['db'],
+            "db": db,
+            "selection_status": selections.get(sample_id, ''),
             "status": status,
             "paftools_vcfs": paftools_vcfs,
             "nextclade_vcfs": nextclade_vcfs,
@@ -134,4 +145,5 @@ def _write_status_csv(run, isolates, status_csv_path):
         "status_csv_path": status_csv_path,
         "analysed_count": sum(1 for r in status_rows if r['status'] == 'analysed'),
         "no_output_count": sum(1 for r in status_rows if r['status'] == 'no_output'),
+        "unassigned_count": sum(1 for r in status_rows if r['status'] == 'unassigned'),
     }))
