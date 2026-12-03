@@ -6,4 +6,4 @@ plus consensus FASTA symlinks), builds a fluscan-nf sample sheet with a
 reference bundle per isolate, runs fluscan-nf, and collects the results.
 """
 
-__version__ = "v1.2.0"
+__version__ = "v1.3.0"
