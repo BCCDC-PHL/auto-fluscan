@@ -12,10 +12,10 @@ directory. For each sequencing run in a workflow it:
    [nfflu-results-collector](https://github.com/BCCDC-PHL/nfflu-results-collector):
    `<run_id>_run_summary.csv` plus one `<FastQID>.consensus.fasta` symlink per sample.
    A run folder is read only once its `input_marker` file exists.
-2. Writes a fluscan-nf sample sheet (`ID,FASTA,DB`). Each isolate's final subtype call
-   (the run summary's `subtype` column) picks its reference bundle from `subtype_db`.
+2. Writes a fluscan-nf sample sheet (`ID,FASTA`) of every isolate with a consensus FASTA.
 3. Runs each pipeline in `pipelines`, in order. The default list holds only
-   `nextflow run fluscan-nf --samplesheet_input <sheet>`.
+   `nextflow run fluscan-nf --samplesheet_input <sheet> --db_dir <db_dir>`; fluscan-nf
+   picks each isolate's reference bundle from `db_dir` by its HA and NA.
 4. Copies fluscan's run-level tables into a summary folder and writes a per-isolate
    status CSV.
 
@@ -28,8 +28,9 @@ per-sample flumut tables, into one file each.
 
 The core uses the Python standard library only, and the same structured-JSON
 logging as auto-nfflu. The VCF groups step also needs pandas, epiweeks and
-bcftools (all in `environment.yml`). It needs fluscan-nf v1.1.1 or later, which
-reads the `DB` column and publishes watchlist hits under `<sample_id>/watchlist/<list>/`.
+bcftools (all in `environment.yml`). It needs fluscan-nf v1.2.0 or later, which
+selects bundles from `--db_dir`, lists unanalysed samples in `aggregate/sample_ids.csv`
+and runs GenoFLU.
 
 ## Usage
 
@@ -50,14 +51,14 @@ Copy `config-template.json` and edit the paths.
 | `workflows[].analysis_output_dir` | Unique per workflow: sample sheets, Nextflow logs and pipeline output, one `<run_id>/` folder per run |
 | `workflows[].summary_output_dir` | Unique per workflow: collected tables and status CSV, one `<run_id>/` folder per run |
 | `workflows[].input_marker` | Overrides the top-level `input_marker` for this workflow, e.g. `transfer_complete.json` for the `cfia_consensus` folders pulled from Nextcloud |
-| `workflows[].fixed_subtype` | Optional, for a source that sends one subtype and no run summary, e.g. `H5N1` for `cfia_consensus`. Every `*.consensus.fasta` in a run folder is an isolate of this subtype, named by the file stem. Must be a `subtype_db` key |
-| `subtype_db` | Subtype (as the run summary spells it, e.g. `H5N1`) to fluscan reference bundle root. One bundle per subtype |
+| `workflows[].fixed_subtype` | Optional, for a source that sends one subtype and no run summary, e.g. `H5N1` for `cfia_consensus`. Every `*.consensus.fasta` in a run folder is an isolate labelled with this subtype, named by the file stem |
+| `db_dir` | Directory of fluscan reference bundles, one per subtype, passed as `--db_dir`. fluscan-nf picks each isolate's bundle; see its `docs/database_bundles.md` |
 | `run_id_regex` | Optional filter on run folder names |
 | `input_marker` | File a run folder must contain before it is read. Default `symlinks_complete.json`, which auto-nfflu writes after the run summary and FASTA symlinks |
 | `excluded_runs_list` | Optional file of run IDs to skip, one per line |
 | `analysis_work_dir` | Nextflow work directories |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
-| `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. Each copy keeps its relative path. Defaults to the aggregate QC tables, `sample_ids.csv`, the Nextflow report, nextclade final VCFs and all watchlist hit TSVs (see `config-template.json`) |
+| `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. Each copy keeps its relative path. Defaults to the aggregate QC tables, `sample_ids.csv`, `db_selection.tsv`, `genoflu_summary.tsv`, the Nextflow report, nextclade final VCFs and all watchlist hit TSVs (see `config-template.json`) |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
 | `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<name>`, keeping images off `/tmp` |
@@ -70,26 +71,28 @@ Copy `config-template.json` and edit the paths.
 | `pipelines[].parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations`, `emit_no_mature_vcf` |
 | `submodule_params.vcf_group_merge` | Optional; its presence turns on [VCF groups](#vcf-groups). Both keys below are required |
 | `submodule_params.vcf_group_merge.root` | Existing folder holding one `<program>/` folder per program |
-| `submodule_params.vcf_group_merge.programs` | Program name (its folder name) to `{subtype: [grouping, ...]}`. Each subtype must be a `subtype_db` key; each grouping is `epiweek` or a line-list column such as `Nextclade_subclade`. See [Subtypes and groupings](#subtypes-and-groupings) |
+| `submodule_params.vcf_group_merge.programs` | Program name (its folder name) to `{subtype: [grouping, ...]}`. Each grouping is `epiweek` or a line-list column such as `Nextclade_subclade`. See [Subtypes and groupings](#subtypes-and-groupings) |
 | `submodule_params.collect_files` | Optional list of [file collections](#file-collections), each with the keys below |
 | `submodule_params.collect_files[].input` | A glob (`**` allowed) or a list of paths. Each must end in `.csv` or `.tsv` |
 | `submodule_params.collect_files[].output` | The collected file, ending in `.csv` or `.tsv`. Unique across collections |
 | `submodule_params.collect_files[].format` | Optional, `tsv` (default) or `csv`: the delimiter for reading the inputs and writing the output |
 
-Any other top-level key set inside a workflow, such as `subtype_db`, overrides it
+Any other top-level key set inside a workflow, such as `db_dir`, overrides it
 for that workflow.
 
-An isolate is left out of the sample sheet when its subtype has no entry in
-`subtype_db` (including an empty subtype) or when its consensus FASTA link is
-missing. It still gets a row in the status CSV. A run with nothing to analyse skips
-every pipeline and marks each complete.
+An isolate is left out of the sample sheet when its consensus FASTA link is
+missing. It still gets a row in the status CSV. An isolate that fluscan-nf cannot
+match to a `db_dir` bundle, such as influenza B or a subtype with no bundle, is
+`unassigned` in the status CSV. A run with nothing to analyse skips every pipeline
+and marks each complete.
 
 ### Pipeline order
 
 A pipeline runs only after every pipeline before it in the list has completed.
 Each writes `analysis_complete.json` into its own output directory on success,
 and completed pipelines are skipped. Changing one pipeline's version gives it a
-new output directory, so the next scan runs it. Pipelines after it that already
+new output directory, so the next scan runs it on every run not excluded by
+`run_id_regex` or `excluded_runs_list`. Pipelines after it that already
 completed are not re-run. Adding a pipeline means adding its prepare
 function to `PREPARE_BY_SHORT_NAME`; it sets the pipeline's inputs and `outdir`.
 
@@ -176,14 +179,12 @@ variant as one reference observation, which would be wrong for read-based VCFs.
 }
 ```
 
-Each subtype must be spelled as a `subtype_db` key, top-level or in any workflow,
-since that key decides whether fluscan analyses the isolate; loading the config fails
-otherwise. To add a subtype, such as H5N2 for avian:
+To add a subtype, such as H5N2 for avian:
 
-1. Build its reference bundle and add it to `subtype_db`, so new runs analyse it.
+1. Build its reference bundle and add it to `db_dir`, so new runs analyse it.
 2. List it under the program with its groupings.
 
-Runs analysed before step 1 skipped its isolates (`skipped_no_db`) and are not
+Runs analysed before step 1 left its isolates `unassigned` and are not
 re-run; see [Completed and failed runs](#completed-and-failed-runs) to re-run one.
 
 ### Groupings and labels
@@ -217,7 +218,7 @@ For example, `seasonal/outputs/H1N1/epiweek/HA/MW626062.1/2026-epiweek44.pooled.
 `<ref>` is the VCF name's second `__` token, the segment's reference accession and
 its `CHROM`, so each `<SEGMENT>/<ref>/` folder holds one coordinate system. A sample
 is in a folder only if it has a VCF for that segment against that reference. When
-`subtype_db` points a subtype at a new bundle, new results land in a sibling `<ref>/`
+`db_dir` swaps a subtype's bundle, new results land in a sibling `<ref>/`
 folder. Each output has a `.csi` index.
 
 ### Updates and removal
@@ -281,8 +282,10 @@ python -m auto_fluscan.submodules.collect_files -c config.json
 "collect_files": [
     {"input": "/path/to/fluscan/*/summary/*/*/flumut/*_flumut_markers.tsv",
      "output": "/path/to/collected/flumut_markers.tsv"},
-    {"input": ["/path/to/run1_genoflu.csv", "/path/to/run2_genoflu.csv"],
-     "output": "/path/to/collected/genoflu.csv", "format": "csv"}
+    {"input": "/path/to/fluscan/*/summary/*/aggregate/genoflu_summary.tsv",
+     "output": "/path/to/collected/genoflu_summary.tsv"},
+    {"input": ["/path/to/run1_lineage.csv", "/path/to/run2_lineage.csv"],
+     "output": "/path/to/collected/lineage.csv", "format": "csv"}
 ]
 ```
 
@@ -307,9 +310,9 @@ Per workflow:
 <nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv                 # input; absent when fixed_subtype is set
 <nfflu_summary_dir>/<run_id>/<FastQID>.consensus.fasta                # input (collector symlinks, or partner files)
 <nfflu_summary_dir>/<run_id>/<input_marker>                            # input ready, e.g. symlinks_complete.json
-<analysis_output_dir>/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA,DB; fluscan's run_name is <run_id>
+<analysis_output_dir>/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA; fluscan's run_name is <run_id>
 <analysis_output_dir>/<run_id>/<run_id>_<repo>.nextflow.log         # one per pipeline
-<analysis_output_dir>/<run_id>/<repo>-<minor>-output/                 # pipeline --outdir, e.g. fluscan-nf-1.1-output
+<analysis_output_dir>/<run_id>/<repo>-<minor>-output/                 # pipeline --outdir, e.g. fluscan-nf-1.2-output
 <analysis_output_dir>/<run_id>/<repo>-<minor>-output/analysis_complete.json   # pipeline finished; fluscan-nf's enables the collection pass
 <analysis_work_dir>/work-<run_id>_fluscan_<timestamp>/<repo>/         # nextflow -work-dir, shared by all workflows
 <summary_output_dir>/<run_id>/<path>                                # summary_globs matches, at their path under fluscan-nf's outdir
@@ -324,8 +327,9 @@ relative path (for example `aggregate/sample_ids.csv`,
 |--------|---------|
 | `run_id`, `FastQID`, `subtype` | From the run summary, or the FASTA file stem and `fixed_subtype` |
 | `sample_id` | fluscan's cleaned sample ID, from its `aggregate/sample_ids.csv`; names the per-sample output folder |
-| `db` | Bundle root the isolate ran against |
-| `status` | `analysed`, `no_output` (sent to fluscan, no VCF from one or both branches), `skipped_no_db` or `skipped_no_fasta` |
+| `db` | Bundle fluscan-nf ran the isolate against, from `aggregate/sample_ids.csv`; blank when not analysed |
+| `selection_status` | fluscan-nf's bundle selection result from `aggregate/db_selection.tsv`: `assigned`, `missing_segment`, `no_hit`, `disagree` or `below_threshold` |
+| `status` | `analysed`, `no_output` (sent to fluscan, no VCF from one or both branches), `unassigned` (fluscan-nf chose no bundle) or `skipped_no_fasta` |
 | `paftools_vcfs`, `nextclade_vcfs` | Final VCFs per branch, out of 8 segments |
 
 ## Nextcloud transfer

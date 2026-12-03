@@ -2,9 +2,9 @@
 Analysis phase: run each pipeline in ``config['pipelines']`` for one run.
 
 Each entry is prepared by its ``PREPARE_BY_SHORT_NAME`` function, which adds
-the run's inputs and ``outdir`` to its parameters. fluscan-nf's sample sheet
-carries a bundle per isolate (``DB`` column), so no ``--db`` is passed, and it
-writes its own report/timeline/trace into ``--outdir``.
+the run's inputs and ``outdir`` to its parameters. fluscan-nf gets ``--db_dir``
+and picks each isolate's reference bundle itself, and it writes its own
+report/timeline/trace into ``--outdir``.
 """
 
 import json
@@ -31,9 +31,9 @@ def pipeline_output_dir(config, run_id, pipeline):
     return os.path.abspath(os.path.join(config['analysis_output_dir'], run_id, f'{short_name(pipeline)}-{minor}-output'))
 
 
-def prepare_fluscan(pipeline, run, output_dir):
-    """Return a copy of the fluscan-nf entry with the run's sample sheet and outdir added."""
-    parameters = {'samplesheet_input': run['samplesheet_path'], 'outdir': output_dir}
+def prepare_fluscan(config, pipeline, run, output_dir):
+    """Return a copy of the fluscan-nf entry with the run's sample sheet, ``db_dir`` and outdir added."""
+    parameters = {'samplesheet_input': run['samplesheet_path'], 'db_dir': config['db_dir'], 'outdir': output_dir}
     return {**pipeline, 'parameters': {**parameters, **pipeline.get('parameters', {})}}
 
 
@@ -130,7 +130,7 @@ def run_pipeline(config, pipeline, run, dry_run=False):
     """
     run_id = run['run_id']
     output_dir = pipeline_output_dir(config, run_id, pipeline)
-    pipeline = PREPARE_BY_SHORT_NAME[short_name(pipeline)](pipeline, run, output_dir)
+    pipeline = PREPARE_BY_SHORT_NAME[short_name(pipeline)](config, pipeline, run, output_dir)
     command = build_pipeline_command(config, pipeline, run)
 
     logging.info(json.dumps({

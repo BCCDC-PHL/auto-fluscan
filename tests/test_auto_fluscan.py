@@ -19,7 +19,7 @@ def _config(tmp_path):
         "nfflu_summary_dir": str(tmp_path / "nfflu_summary"),
         "analysis_output_dir": str(tmp_path / "analysis"),
         "summary_output_dir": str(tmp_path / "summary"),
-        "subtype_db": {"H5N1": "/refs/gsgd", "H1N1": "/refs/wisconsin588"},
+        "db_dir": "/refs/db_dir",
         "run_id_regex": None,
         "excluded_runs": [],
         "input_marker": "symlinks_complete.json",
@@ -41,7 +41,7 @@ def _fluscan_dir(config, run_id):
 
 
 def _summary_folder(tmp_path, summary_dir_name="nfflu_summary"):
-    """A collector summary folder: H5N1 and H1N1 with FASTAs, H3N2 unmapped, H5N1 missing its FASTA, untyped."""
+    """A collector summary folder: H5N1, H1N1 and H3N2 with FASTAs, H5N1 missing its FASTA, untyped with no FASTA."""
     run_dir = tmp_path / summary_dir_name / RUN_ID
     run_dir.mkdir(parents=True)
     rows = [("S1", "H5N1"), ("25-7015--WLH25-1607", "H1N1"), ("S3", "H3N2"), ("S4", "H5N1"), ("NEG", "")]
@@ -64,18 +64,20 @@ def test_samplesheet_and_status(tmp_path):
 
     isolates = pre_analysis.write_samplesheet(config, run)
     assert {i["FastQID"]: i["status"] for i in isolates} == {
-        "S1": "queued", "25-7015--WLH25-1607": "queued", "S3": "skipped_no_db",
-        "S4": "skipped_no_fasta", "NEG": "skipped_no_db",
+        "S1": "queued", "25-7015--WLH25-1607": "queued", "S3": "queued",
+        "S4": "skipped_no_fasta", "NEG": "skipped_no_fasta",
     }
     sheet = parsers.read_csv(run["samplesheet_path"])
     assert os.path.basename(run["samplesheet_path"]) == f"{RUN_ID}.csv"
-    assert [(r["ID"], r["DB"]) for r in sheet] == [("S1", "/refs/gsgd"), ("25-7015--WLH25-1607", "/refs/wisconsin588")]
+    assert list(sheet[0]) == ["ID", "FASTA"]
+    assert [r["ID"] for r in sheet] == ["S1", "25-7015--WLH25-1607", "S3"]
     assert all(os.path.exists(r["FASTA"]) for r in sheet)
 
     fluscan = core.fluscan_pipeline(config)
-    command = analysis.build_pipeline_command(config, analysis.prepare_fluscan(fluscan, run, run["output_dir"]), run)
+    command = analysis.build_pipeline_command(config, analysis.prepare_fluscan(config, fluscan, run, run["output_dir"]), run)
     assert run["output_dir"].endswith(os.path.join(RUN_ID, "fluscan-nf-1.1-output"))
     assert command[command.index("--samplesheet_input") + 1] == run["samplesheet_path"]
+    assert command[command.index("--db_dir") + 1] == "/refs/db_dir"
     assert command[command.index("--outdir") + 1] == run["output_dir"]
     assert command[command.index("-work-dir") + 1] == os.path.join(run["work_dir"], "fluscan-nf")
     assert "--fasta_input" not in command and "--db" not in command
@@ -85,12 +87,16 @@ def test_samplesheet_and_status(tmp_path):
     assert env["NXF_SINGULARITY_CACHEDIR"] == str(tmp_path / "singularity" / "BCCDC-PHL" / "fluscan-nf")
     assert env["NXF_CONDA_CACHEDIR"] == config["conda_cache_dir"] and env["NXF_VER"] == "24.10.6"
 
-    # Fake fluscan output: S1 produced both branches, the H1N1 isolate nothing.
+    # Fake fluscan output: S1 produced both branches, the H1N1 isolate nothing, and S3 had no bundle.
     aggregate = os.path.join(run["output_dir"], "aggregate")
     os.makedirs(aggregate)
-    parsers.write_csv([{"input_id": "S1", "sample_id": "S1", "db": "gsgd"},
-                       {"input_id": "25-7015--WLH25-1607", "sample_id": "WLH25-1607", "db": "wisconsin588"}],
+    parsers.write_csv([{"input_id": "S1", "sample_id": "S1", "db": "chicken2021"},
+                       {"input_id": "25-7015--WLH25-1607", "sample_id": "WLH25-1607", "db": "wisconsin588"},
+                       {"input_id": "S3", "sample_id": "S3", "db": ""}],
                       os.path.join(aggregate, "sample_ids.csv"))
+    parsers.write_csv([{"sample_id": s, "status": status} for s, status in
+                       (("S1", "assigned"), ("S3", "no_hit"), ("WLH25-1607", "assigned"))],
+                      os.path.join(aggregate, "db_selection.tsv"), delimiter="\t")
     for branch in ("paftools", "nextclade"):
         os.makedirs(os.path.join(run["output_dir"], "S1", branch))
         open(os.path.join(run["output_dir"], "S1", branch, f"S1__ref__H5N1__HA_{branch}_final.vcf"), "w").close()
@@ -100,14 +106,16 @@ def test_samplesheet_and_status(tmp_path):
 
     post_analysis.collect_results(config, run, isolates)
     summary_dir = os.path.join(config["summary_output_dir"], RUN_ID)
-    for rel_path in ("aggregate/sample_ids.csv", "S1/nextclade/S1__ref__H5N1__HA_nextclade_final.vcf",
+    for rel_path in ("aggregate/sample_ids.csv", "aggregate/db_selection.tsv", "S1/nextclade/S1__ref__H5N1__HA_nextclade_final.vcf",
                      "S1/watchlist/nai/S1_HA_nai_nc_watchlist_hits.tsv", "S1/watchlist/nai/S1_HA_nai_pf_watchlist_hits.tsv"):
         assert os.path.exists(os.path.join(summary_dir, rel_path))
     assert not os.path.exists(os.path.join(summary_dir, "S1/paftools/S1__ref__H5N1__HA_paftools_final.vcf"))
     status = parsers.read_csv(os.path.join(summary_dir, f"{RUN_ID}_fluscan_status.csv"))
-    assert {r["FastQID"]: (r["sample_id"], r["status"]) for r in status} == {
-        "S1": ("S1", "analysed"), "25-7015--WLH25-1607": ("WLH25-1607", "no_output"),
-        "S3": ("", "skipped_no_db"), "S4": ("", "skipped_no_fasta"), "NEG": ("", "skipped_no_db"),
+    assert {r["FastQID"]: (r["sample_id"], r["db"], r["selection_status"], r["status"]) for r in status} == {
+        "S1": ("S1", "chicken2021", "assigned", "analysed"),
+        "25-7015--WLH25-1607": ("WLH25-1607", "wisconsin588", "assigned", "no_output"),
+        "S3": ("S3", "", "no_hit", "unassigned"),
+        "S4": ("", "", "", "skipped_no_fasta"), "NEG": ("", "", "", "skipped_no_fasta"),
     }
 
     core._write_completion_marker(run, run["output_dir"], isolates)
@@ -202,8 +210,8 @@ def test_fixed_subtype_workflow_needs_no_run_summary(tmp_path):
 
     assert [(i["FastQID"], i["subtype"], i["status"]) for i in isolates] == [
         ("24-7712_WIN-AH-2024-FAV-0289-2-1C2d", "H5N1", "queued"), ("24-7716_IP175", "H5N1", "queued")]
-    assert [(r["ID"], r["DB"]) for r in parsers.read_csv(run["samplesheet_path"])] == [
-        ("24-7712_WIN-AH-2024-FAV-0289-2-1C2d", "/refs/gsgd"), ("24-7716_IP175", "/refs/gsgd")]
+    assert [r["ID"] for r in parsers.read_csv(run["samplesheet_path"])] == [
+        "24-7712_WIN-AH-2024-FAV-0289-2-1C2d", "24-7716_IP175"]
 
 
 def test_upstream_change_after_analysis_is_flagged(tmp_path, monkeypatch, caplog):
@@ -300,10 +308,9 @@ def test_config_rejects_shared_output_dirs(tmp_path):
         config_module.load_config(str(config_path))
 
 
-def test_config_rejects_unmapped_fixed_subtype(tmp_path):
-    config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS}
-    workflow = {**config["workflows"][0], "fixed_subtype": "H7N9"}
+def test_config_requires_db_dir(tmp_path):
+    config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS and key != "db_dir"}
     config_path = tmp_path / "config.json"
-    config_path.write_text(json.dumps({**config, "workflows": [workflow]}))
-    with pytest.raises(ValueError, match="fixed_subtype"):
+    config_path.write_text(json.dumps(config))
+    with pytest.raises(KeyError, match="db_dir"):
         config_module.load_config(str(config_path))

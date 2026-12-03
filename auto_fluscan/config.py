@@ -24,6 +24,8 @@ DEFAULTS = {
         "aggregate/consensus_qc_summary.tsv",
         "aggregate/paftools_qc_summary.tsv",
         "aggregate/sample_ids.csv",
+        "aggregate/db_selection.tsv",
+        "aggregate/genoflu_summary.tsv",
         "*_fluscan-nf_nextflow_report.html",
         "*/nextclade/*_final.vcf",
         "*/watchlist/*/*_watchlist_hits.tsv",
@@ -33,7 +35,7 @@ DEFAULTS = {
 # Keys with no safe default; their absence is a hard error caught at load time.
 REQUIRED_KEYS = (
     "workflows",
-    "subtype_db",
+    "db_dir",
     "analysis_work_dir",
     "nextflow_path",
     "conda_cache_dir",
@@ -51,12 +53,11 @@ def load_config(config_path: str) -> dict:
     keys, and expand the excluded-runs list.
 
     :raises KeyError: if a required top-level, workflow or enabled submodule key is missing.
-    :raises ValueError: if two workflows share a name or output dir, a workflow's
-        ``fixed_subtype`` is not in its ``subtype_db``, the pipelines
+    :raises ValueError: if two workflows share a name or output dir, the pipelines
         lack fluscan-nf or include one with no prepare function, or
         ``submodule_params.vcf_group_merge`` has an unknown key, a program name that is
-        not a folder name, a program that is not a map of subtypes to non-empty lists of
-        groupings, or a subtype that is not a ``subtype_db`` key; or
+        not a folder name, or a program that is not a map of subtypes to non-empty lists of
+        groupings; or
         ``submodule_params.collect_files`` is not a list of objects, or one has an
         unknown key, a ``format`` other than ``csv`` or ``tsv``, an ``input`` that is
         neither a string nor a non-empty list of strings, an input or output not
@@ -104,11 +105,6 @@ def load_config(config_path: str) -> dict:
                     for names in subtypes.values())):
                 raise ValueError(f"submodule_params.vcf_group_merge.programs.{program} must map subtypes "
                                  f"to non-empty lists of groupings: {subtypes!r}")
-        # pre_analysis routes on the exact key, so a subtype spelled otherwise would never have VCFs.
-        known = {subtype for scope in (config, *config['workflows']) for subtype in scope.get('subtype_db', {})}
-        unknown = sorted({subtype for subtypes in programs.values() for subtype in subtypes} - known)
-        if unknown:
-            raise ValueError(f"submodule_params.vcf_group_merge subtypes not in any subtype_db: {unknown}")
 
     if collections is not None:
         for i, collection in enumerate(collections):
@@ -130,11 +126,6 @@ def load_config(config_path: str) -> dict:
         outputs = [os.path.abspath(c['output']) for c in collections]
         if len(set(outputs)) != len(outputs):
             raise ValueError(f"submodule_params.collect_files outputs must be unique: {outputs}")
-
-    unmapped = [workflow['name'] for workflow in config['workflows'] if 'fixed_subtype' in workflow
-                and workflow['fixed_subtype'] not in workflow.get('subtype_db', config['subtype_db'])]
-    if unmapped:
-        raise ValueError(f"Workflow fixed_subtype values not in subtype_db: {unmapped}")
 
     for key in ('name', 'analysis_output_dir', 'summary_output_dir'):
         values = [workflow[key] for workflow in config['workflows']]

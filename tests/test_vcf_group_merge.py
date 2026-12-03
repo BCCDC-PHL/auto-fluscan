@@ -464,17 +464,10 @@ def test_config_vcf_group_merge(tmp_path):
             config_module.load_config(_config_file(tmp_path, missing))
     for bad in ({"group_by": ["epiweek"]}, {"programs": ["seasonal"]}, {"programs": {"../x": {"H1N1": ["epiweek"]}}},
                 {"programs": {".x": {"H1N1": ["epiweek"]}}}, {"programs": {"seasonal": {}}},
-                {"programs": {"seasonal": {"H1N1": []}}}, {"programs": {"seasonal": {"H1N1": "epiweek"}}},
-                {"programs": {"seasonal": {"h1n1": ["epiweek"]}}}, {"programs": {"avian": {"H5N2": ["epiweek"]}}}):
+                {"programs": {"seasonal": {"H1N1": []}}}, {"programs": {"seasonal": {"H1N1": "epiweek"}}}):
         with pytest.raises(ValueError, match="vcf_group_merge"):
             config_module.load_config(_config_file(tmp_path, {**params, **bad}))
 
-    # A subtype in one workflow's own subtype_db is accepted.
-    path = Path(_config_file(tmp_path, {**params, "programs": {"avian": {"H5N2": ["epiweek"]}}}))
-    config = json.loads(path.read_text())
-    config["workflows"][0]["subtype_db"] = {"H5N2": "/refs/h5n2"}
-    path.write_text(json.dumps(config))
-    assert config_module.load_config(str(path))
 
 
 def test_post_analysis_derives_globs(tmp_path, monkeypatch):
