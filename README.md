@@ -8,11 +8,13 @@ influenza mutation-analysis pipeline, in its consensus-FASTA mode.
 a list of workflows, each pairing one summary folder with its own output
 directory. For each sequencing run in a workflow it:
 
-1. Reads the run's summary folder written by auto-nfflu through
-   [nfflu-results-collector](https://github.com/BCCDC-PHL/nfflu-results-collector):
-   `<run_id>_run_summary.csv` plus one `<FastQID>.consensus.fasta` symlink per sample.
-   A run folder is read only once its `input_marker` file exists.
-2. Writes a fluscan-nf sample sheet (`ID,FASTA`) of every isolate with a consensus FASTA.
+1. Reads the run folder: one `<FastQID>.consensus.fasta` file or symlink per sample, such
+   as the symlinks auto-nfflu writes through
+   [nfflu-results-collector](https://github.com/BCCDC-PHL/nfflu-results-collector) or
+   files pulled from a partner. Nothing else in the folder is read. A run folder is
+   read only once its `input_marker` file exists.
+2. Writes a fluscan-nf sample sheet (`ID,FASTA`) of every consensus FASTA, named by the
+   file stem.
 3. Runs each pipeline in `pipelines`, in order. The default list holds only
    `nextflow run fluscan-nf --samplesheet_input <sheet> --db_dir <db_dir>`; fluscan-nf
    picks each isolate's reference bundle from `db_dir` by its HA and NA.
@@ -47,14 +49,13 @@ Copy `config-template.json` and edit the paths.
 |-----|---------|
 | `workflows` | List of workflows to scan, in order. Each has the four required keys below and may set `input_marker` |
 | `workflows[].name` | Unique name, used in log events |
-| `workflows[].nfflu_summary_dir` | An auto-nfflu `summary_output_dir`: one `<run_id>/` folder per run |
+| `workflows[].nfflu_summary_dir` | Folder of runs, one `<run_id>/` folder of `*.consensus.fasta` files or symlinks per run, e.g. an auto-nfflu `summary_output_dir` |
 | `workflows[].analysis_output_dir` | Unique per workflow: sample sheets, Nextflow logs and pipeline output, one `<run_id>/` folder per run |
 | `workflows[].summary_output_dir` | Unique per workflow: collected tables and status CSV, one `<run_id>/` folder per run |
 | `workflows[].input_marker` | Overrides the top-level `input_marker` for this workflow, e.g. `transfer_complete.json` for the `cfia_consensus` folders pulled from Nextcloud |
-| `workflows[].fixed_subtype` | Optional, for a source that sends one subtype and no run summary, e.g. `H5N1` for `cfia_consensus`. Every `*.consensus.fasta` in a run folder is an isolate labelled with this subtype, named by the file stem |
 | `db_dir` | Directory of fluscan reference bundles, one per subtype, passed as `--db_dir`. fluscan-nf picks each isolate's bundle; see its `docs/database_bundles.md` |
 | `run_id_regex` | Optional filter on run folder names |
-| `input_marker` | File a run folder must contain before it is read. Default `symlinks_complete.json`, which auto-nfflu writes after the run summary and FASTA symlinks |
+| `input_marker` | File a run folder must contain before it is read. Default `symlinks_complete.json`, which auto-nfflu writes after the FASTA symlinks |
 | `excluded_runs_list` | Optional file of run IDs to skip, one per line |
 | `analysis_work_dir` | Nextflow work directories |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
@@ -80,8 +81,8 @@ Copy `config-template.json` and edit the paths.
 Any other top-level key set inside a workflow, such as `db_dir`, overrides it
 for that workflow.
 
-An isolate is left out of the sample sheet when its consensus FASTA link is
-missing. It still gets a row in the status CSV. An isolate that fluscan-nf cannot
+A consensus FASTA symlink whose target is missing is left out of the sample sheet
+and gets status `skipped_no_fasta` in the status CSV. An isolate that fluscan-nf cannot
 match to a `db_dir` bundle, such as influenza B or a subtype with no bundle, is
 `unassigned` in the status CSV. A run with nothing to analyse skips every pipeline
 and marks each complete.
@@ -307,7 +308,6 @@ python -m auto_fluscan.submodules.collect_files -c config.json
 Per workflow:
 
 ```
-<nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv                 # input; absent when fixed_subtype is set
 <nfflu_summary_dir>/<run_id>/<FastQID>.consensus.fasta                # input (collector symlinks, or partner files)
 <nfflu_summary_dir>/<run_id>/<input_marker>                            # input ready, e.g. symlinks_complete.json
 <analysis_output_dir>/<run_id>/samplesheets/<run_id>.csv              # ID,FASTA; fluscan's run_name is <run_id>
@@ -325,11 +325,12 @@ relative path (for example `aggregate/sample_ids.csv`,
 
 | Column | Meaning |
 |--------|---------|
-| `run_id`, `FastQID`, `subtype` | From the run summary, or the FASTA file stem and `fixed_subtype` |
+| `run_id`, `FastQID` | Run folder name and FASTA file stem |
+| `subtype` | Subtype fluscan-nf detected, from `aggregate/db_selection.tsv`; blank when it chose no bundle |
 | `sample_id` | fluscan's cleaned sample ID, from its `aggregate/sample_ids.csv`; names the per-sample output folder |
 | `db` | Bundle fluscan-nf ran the isolate against, from `aggregate/sample_ids.csv`; blank when not analysed |
 | `selection_status` | fluscan-nf's bundle selection result from `aggregate/db_selection.tsv`: `assigned`, `missing_segment`, `no_hit`, `disagree` or `below_threshold` |
-| `status` | `analysed`, `no_output` (sent to fluscan, no VCF from one or both branches), `unassigned` (fluscan-nf chose no bundle) or `skipped_no_fasta` |
+| `status` | `analysed`, `no_output` (sent to fluscan, no VCF from one or both branches), `unassigned` (fluscan-nf chose no bundle) or `skipped_no_fasta` (broken symlink) |
 | `paftools_vcfs`, `nextclade_vcfs` | Final VCFs per branch, out of 8 segments |
 
 ## Nextcloud transfer

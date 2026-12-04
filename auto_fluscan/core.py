@@ -56,16 +56,14 @@ def _newest_mtime(paths):
 
 def find_runs(config):
     """
-    Yield a run dict for each ``<nfflu_summary_dir>/<run_id>/<run_id>_run_summary.csv``
-    (any run folder when ``fixed_subtype`` is set) that passes the filters, has its
-    ``input_marker`` file, and has a pipeline with no output dir yet. A failed or
+    Yield a run dict for each ``<nfflu_summary_dir>/<run_id>/`` folder that passes the
+    filters, has its ``input_marker`` file, and has a pipeline with no output dir yet. A failed or
     interrupted pipeline keeps its output dir without a
     completion marker, so the run waits for someone to delete it instead of
     re-running every scan.
     """
     nfflu_summary_dir = config['nfflu_summary_dir']
     run_id_regex = config.get('run_id_regex')
-    has_run_summary = not config.get('fixed_subtype')
 
     try:
         entries = sorted(os.scandir(nfflu_summary_dir), key=lambda e: e.name,
@@ -76,8 +74,7 @@ def find_runs(config):
 
     for entry in entries:
         run_id = entry.name
-        run_summary_path = os.path.join(entry.path, f'{run_id}_run_summary.csv')
-        if not entry.is_dir() or (has_run_summary and not os.path.isfile(run_summary_path)):
+        if not entry.is_dir():
             continue
         if run_id_regex and not re.match(run_id_regex, run_id):
             continue
@@ -89,8 +86,8 @@ def find_runs(config):
             logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "input_not_ready", "input_marker_path": input_marker_path}))
             continue
 
-        # A re-collection rewrites the run summary and the FASTA symlinks, so watch both.
-        watched = ([run_summary_path] if has_run_summary else []) + glob.glob(os.path.join(entry.path, '*.consensus.fasta'))
+        # A re-collection rewrites the FASTA symlinks.
+        watched = glob.glob(os.path.join(entry.path, f'*{pre_analysis.FASTA_SUFFIX}'))
 
         output_dirs = [analysis.pipeline_output_dir(config, run_id, p) for p in config['pipelines']]
         incomplete = [d for d in output_dirs if os.path.exists(d) and not os.path.exists(_marker_path(d))]
@@ -99,7 +96,7 @@ def find_runs(config):
             continue
         if all(os.path.exists(d) for d in output_dirs):
             marker_path = _marker_path(output_dirs[-1])
-            if _newest_mtime(watched) > os.path.getmtime(marker_path):
+            if watched and _newest_mtime(watched) > os.path.getmtime(marker_path):
                 logging.warning(json.dumps({"event_type": "upstream_changed_since_analysis", "run_id": run_id, "marker_path": marker_path}))
             else:
                 logging.debug(json.dumps({"event_type": "run_skipped", "run_id": run_id, "reason": "already_complete"}))
@@ -109,7 +106,6 @@ def find_runs(config):
         yield _attach_paths(config, {
             "run_id": run_id,
             "summary_dir": os.path.abspath(entry.path),
-            "run_summary_path": os.path.abspath(run_summary_path),
         })
 
 

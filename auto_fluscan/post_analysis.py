@@ -3,7 +3,7 @@ Post-processing phase: collect fluscan-nf outputs into the summary directory, an
 start the VCF group merge and file collections.
 
 Missing files are logged, not fatal, so a partial fluscan run still yields a
-status row for every isolate in the run summary.
+status row for every consensus FASTA in the run folder.
 """
 
 import glob
@@ -23,7 +23,7 @@ SUMMARY_VCF_GLOB = os.path.join("*", "*", "nextclade", "*_nc_final.vcf")
 def collect_results(config, run, isolates, dry_run=False, only_missing=False):
     """
     Copy a finished run's outputs matching ``summary_globs`` into ``summary_output_dir/<run_id>/``,
-    keeping their relative paths, and write ``<run_id>_fluscan_status.csv``, one row per run-summary isolate.
+    keeping their relative paths, and write ``<run_id>_fluscan_status.csv``, one row per consensus FASTA.
     With ``only_missing``, outputs already in the summary dir are left alone.
     Deletes the Nextflow work dir, when ``delete_work_dir`` is set, once the
     status CSV exists.
@@ -103,7 +103,8 @@ def _write_status_csv(run, isolates, status_csv_path):
     output_dir = run['output_dir']
 
     # fluscan cleans each ID into its own sample_id and records it, with the bundle it chose
-    # (blank when not analysed), in sample_ids.csv; db_selection.tsv says why a bundle was or was not chosen.
+    # (blank when not analysed), in sample_ids.csv; db_selection.tsv gives the detected subtype and why a
+    # bundle was or was not chosen.
     aggregate_dir = os.path.join(output_dir, 'aggregate')
     sample_ids_path = os.path.join(aggregate_dir, 'sample_ids.csv')
     sample_ids = {}
@@ -112,13 +113,14 @@ def _write_status_csv(run, isolates, status_csv_path):
     selection_path = os.path.join(aggregate_dir, 'db_selection.tsv')
     selections = {}
     if os.path.exists(selection_path):
-        selections = {row['sample_id']: row['status'] for row in parsers.read_csv(selection_path, delimiter='\t')}
+        selections = {row['sample_id']: row for row in parsers.read_csv(selection_path, delimiter='\t')}
 
     status_rows = []
     for isolate in isolates:
         fluscan_row = sample_ids.get(isolate['FastQID'], {})
         sample_id = fluscan_row.get('sample_id', '')
         db = fluscan_row.get('db', '')
+        selection = selections.get(sample_id, {})
         paftools_vcfs = len(glob.glob(os.path.join(output_dir, sample_id, 'paftools', '*_final.vcf'))) if sample_id else 0
         nextclade_vcfs = len(glob.glob(os.path.join(output_dir, sample_id, 'nextclade', '*_final.vcf'))) if sample_id else 0
         status = isolate['status']
@@ -130,9 +132,9 @@ def _write_status_csv(run, isolates, status_csv_path):
             "run_id": run_id,
             "FastQID": isolate['FastQID'],
             "sample_id": sample_id,
-            "subtype": isolate['subtype'],
+            "subtype": selection.get('subtype', ''),
             "db": db,
-            "selection_status": selections.get(sample_id, ''),
+            "selection_status": selection.get('status', ''),
             "status": status,
             "paftools_vcfs": paftools_vcfs,
             "nextclade_vcfs": nextclade_vcfs,
