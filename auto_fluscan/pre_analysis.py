@@ -1,11 +1,8 @@
 """
-Setup phase: turn a run summary into a fluscan-nf sample sheet.
+Setup phase: turn a run folder of consensus FASTAs into a fluscan-nf sample sheet.
 
-Each isolate in the run summary from nfflu-results-collector is queued with its
-``<FastQID>.consensus.fasta`` symlink; fluscan-nf picks its reference bundle
-from ``--db_dir``. A workflow with ``fixed_subtype`` (one partner, one subtype)
-has no run summary: every ``*.consensus.fasta`` in the run folder is an isolate,
-labelled with that subtype.
+Every ``<FastQID>.consensus.fasta`` file or symlink in the run folder is an isolate,
+named by the file stem; fluscan-nf picks its reference bundle from ``--db_dir``.
 """
 
 import glob
@@ -15,34 +12,23 @@ import os
 
 from auto_fluscan import parsers
 
+FASTA_SUFFIX = '.consensus.fasta'
+
 
 def write_samplesheet(config, run, dry_run=False):
     """
-    Write ``run['samplesheet_path']`` (``ID,FASTA``) for the isolates that have a
-    consensus FASTA.
+    Write ``run['samplesheet_path']`` (``ID,FASTA``) for the run folder's consensus FASTAs.
 
-    :return: One dict per isolate, with ``status`` ``queued`` or ``skipped_no_fasta``.
+    :return: One dict per FASTA, with ``status`` ``queued``, or ``skipped_no_fasta`` for a broken symlink.
     """
-    fixed_subtype = config.get('fixed_subtype')
-    if fixed_subtype:
-        suffix = '.consensus.fasta'
-        source_rows = [{"FastQID": os.path.basename(path)[:-len(suffix)], "subtype": fixed_subtype}
-                       for path in sorted(glob.glob(os.path.join(run['summary_dir'], f'*{suffix}')))]
-    else:
-        source_rows = parsers.read_csv(run['run_summary_path'])
-
     isolates = []
-    for row in source_rows:
-        fastq_id = row['FastQID']
-        subtype = row['subtype']
-        fasta = os.path.join(run['summary_dir'], f'{fastq_id}.consensus.fasta')
-
+    for fasta in sorted(glob.glob(os.path.join(run['summary_dir'], f'*{FASTA_SUFFIX}'))):
+        fastq_id = os.path.basename(fasta)[:-len(FASTA_SUFFIX)]
         status = 'queued' if os.path.exists(fasta) else 'skipped_no_fasta'
         if status != 'queued':
             logging.info(json.dumps({"event_type": "isolate_skipped", "run_id": run['run_id'],
-                                     "FastQID": fastq_id, "subtype": subtype, "reason": status}))
-
-        isolates.append({"FastQID": fastq_id, "subtype": subtype, "fasta": fasta, "status": status})
+                                     "FastQID": fastq_id, "reason": status}))
+        isolates.append({"FastQID": fastq_id, "fasta": fasta, "status": status})
 
     rows = [{"ID": i['FastQID'], "FASTA": i['fasta']} for i in isolates if i['status'] == 'queued']
     if rows and not dry_run:

@@ -41,15 +41,15 @@ def _fluscan_dir(config, run_id):
 
 
 def _summary_folder(tmp_path, summary_dir_name="nfflu_summary"):
-    """A collector summary folder: H5N1, H1N1 and H3N2 with FASTAs, H5N1 missing its FASTA, untyped with no FASTA."""
+    """A run folder of consensus FASTA symlinks, S4's broken, plus a file that is not a consensus FASTA."""
     run_dir = tmp_path / summary_dir_name / RUN_ID
     run_dir.mkdir(parents=True)
-    rows = [("S1", "H5N1"), ("25-7015--WLH25-1607", "H1N1"), ("S3", "H3N2"), ("S4", "H5N1"), ("NEG", "")]
-    parsers.write_csv([{"FastQID": f, "CID": "", "subtype": s} for f, s in rows], str(run_dir / f"{RUN_ID}_run_summary.csv"))
-    for fastq_id in ("S1", "25-7015--WLH25-1607", "S3"):
+    for fastq_id in ("S1", "25-7015--WLH25-1607", "S3", "S4"):
         target = tmp_path / f"{fastq_id}.consensus.fasta"
-        target.write_text(">x_HA\nACGT\n")
+        if fastq_id != "S4":
+            target.write_text(">x_HA\nACGT\n")
         os.symlink(target, run_dir / f"{fastq_id}.consensus.fasta")
+    (run_dir / f"{RUN_ID}_run_summary.csv").write_text("ignored\n")
     (run_dir / "symlinks_complete.json").write_text("{}\n")
     (tmp_path / summary_dir_name / "not_a_run").mkdir()
 
@@ -64,13 +64,12 @@ def test_samplesheet_and_status(tmp_path):
 
     isolates = pre_analysis.write_samplesheet(config, run)
     assert {i["FastQID"]: i["status"] for i in isolates} == {
-        "S1": "queued", "25-7015--WLH25-1607": "queued", "S3": "queued",
-        "S4": "skipped_no_fasta", "NEG": "skipped_no_fasta",
+        "S1": "queued", "25-7015--WLH25-1607": "queued", "S3": "queued", "S4": "skipped_no_fasta",
     }
     sheet = parsers.read_csv(run["samplesheet_path"])
     assert os.path.basename(run["samplesheet_path"]) == f"{RUN_ID}.csv"
     assert list(sheet[0]) == ["ID", "FASTA"]
-    assert [r["ID"] for r in sheet] == ["S1", "25-7015--WLH25-1607", "S3"]
+    assert [r["ID"] for r in sheet] == ["25-7015--WLH25-1607", "S1", "S3"]
     assert all(os.path.exists(r["FASTA"]) for r in sheet)
 
     fluscan = core.fluscan_pipeline(config)
@@ -94,8 +93,8 @@ def test_samplesheet_and_status(tmp_path):
                        {"input_id": "25-7015--WLH25-1607", "sample_id": "WLH25-1607", "db": "wisconsin588"},
                        {"input_id": "S3", "sample_id": "S3", "db": ""}],
                       os.path.join(aggregate, "sample_ids.csv"))
-    parsers.write_csv([{"sample_id": s, "status": status} for s, status in
-                       (("S1", "assigned"), ("S3", "no_hit"), ("WLH25-1607", "assigned"))],
+    parsers.write_csv([{"sample_id": s, "status": status, "subtype": subtype} for s, status, subtype in
+                       (("S1", "assigned", "H5N1"), ("S3", "no_hit", ""), ("WLH25-1607", "assigned", "H1N1"))],
                       os.path.join(aggregate, "db_selection.tsv"), delimiter="\t")
     for branch in ("paftools", "nextclade"):
         os.makedirs(os.path.join(run["output_dir"], "S1", branch))
@@ -111,11 +110,11 @@ def test_samplesheet_and_status(tmp_path):
         assert os.path.exists(os.path.join(summary_dir, rel_path))
     assert not os.path.exists(os.path.join(summary_dir, "S1/paftools/S1__ref__H5N1__HA_paftools_final.vcf"))
     status = parsers.read_csv(os.path.join(summary_dir, f"{RUN_ID}_fluscan_status.csv"))
-    assert {r["FastQID"]: (r["sample_id"], r["db"], r["selection_status"], r["status"]) for r in status} == {
-        "S1": ("S1", "chicken2021", "assigned", "analysed"),
-        "25-7015--WLH25-1607": ("WLH25-1607", "wisconsin588", "assigned", "no_output"),
-        "S3": ("S3", "", "no_hit", "unassigned"),
-        "S4": ("", "", "", "skipped_no_fasta"), "NEG": ("", "", "", "skipped_no_fasta"),
+    assert {r["FastQID"]: (r["sample_id"], r["subtype"], r["db"], r["selection_status"], r["status"]) for r in status} == {
+        "S1": ("S1", "H5N1", "chicken2021", "assigned", "analysed"),
+        "25-7015--WLH25-1607": ("WLH25-1607", "H1N1", "wisconsin588", "assigned", "no_output"),
+        "S3": ("S3", "", "", "no_hit", "unassigned"),
+        "S4": ("", "", "", "", "skipped_no_fasta"),
     }
 
     core._write_completion_marker(run, run["output_dir"], isolates)
@@ -197,8 +196,8 @@ def test_workflow_input_marker_override(tmp_path):
     assert [run["run_id"] for run in core.find_runs(config)] == [RUN_ID]
 
 
-def test_fixed_subtype_workflow_needs_no_run_summary(tmp_path):
-    config = {**_config(tmp_path), "fixed_subtype": "H5N1", "input_marker": "transfer_complete.json"}
+def test_partner_files_are_read_without_a_run_summary(tmp_path):
+    config = {**_config(tmp_path), "input_marker": "transfer_complete.json"}
     run_dir = tmp_path / "nfflu_summary" / RUN_ID
     run_dir.mkdir(parents=True)
     for fastq_id in ("24-7712_WIN-AH-2024-FAV-0289-2-1C2d", "24-7716_IP175"):
@@ -208,8 +207,8 @@ def test_fixed_subtype_workflow_needs_no_run_summary(tmp_path):
     [run] = core.find_runs(config)
     isolates = pre_analysis.write_samplesheet(config, run)
 
-    assert [(i["FastQID"], i["subtype"], i["status"]) for i in isolates] == [
-        ("24-7712_WIN-AH-2024-FAV-0289-2-1C2d", "H5N1", "queued"), ("24-7716_IP175", "H5N1", "queued")]
+    assert [(i["FastQID"], i["status"]) for i in isolates] == [
+        ("24-7712_WIN-AH-2024-FAV-0289-2-1C2d", "queued"), ("24-7716_IP175", "queued")]
     assert [r["ID"] for r in parsers.read_csv(run["samplesheet_path"])] == [
         "24-7712_WIN-AH-2024-FAV-0289-2-1C2d", "24-7716_IP175"]
 
@@ -222,23 +221,12 @@ def test_upstream_change_after_analysis_is_flagged(tmp_path, monkeypatch, caplog
     assert "upstream_changed_since_analysis" in caplog.text
 
 
-def test_bad_run_summary_does_not_stop_the_scan(tmp_path, caplog):
-    config = _config(tmp_path)
-    _summary_folder(tmp_path)
-    parsers.write_csv([{"FastQID": "S1"}], str(tmp_path / "nfflu_summary" / RUN_ID / f"{RUN_ID}_run_summary.csv"))
-
-    scan_once(config)
-    assert "run_failed" in caplog.text
-    assert not os.path.exists(_fluscan_dir(config, RUN_ID))
-
-
 def test_scan_stops_at_first_failed_run(tmp_path):
     config = _config(tmp_path)
     config["nextflow_path"] = shutil.which("false")
     _summary_folder(tmp_path)
     newer = tmp_path / "nfflu_summary" / "260221_TEST"
-    shutil.copytree(tmp_path / "nfflu_summary" / RUN_ID, newer)
-    (newer / f"{RUN_ID}_run_summary.csv").rename(newer / "260221_TEST_run_summary.csv")
+    shutil.copytree(tmp_path / "nfflu_summary" / RUN_ID, newer, symlinks=True)
 
     scan_once(config)
     assert os.path.exists(_fluscan_dir(config, "260221_TEST"))

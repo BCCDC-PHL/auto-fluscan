@@ -17,8 +17,7 @@
             "nfflu_summary_dir": "/path/to/cfia_consensus/fasta_by_run",
             "analysis_output_dir": "/path/to/fluscan/cfia_consensus/analysis",
             "summary_output_dir": "/path/to/fluscan/cfia_consensus/summary",
-            "input_marker": "transfer_complete.json",
-            "fixed_subtype": "H5N1"
+            "input_marker": "transfer_complete.json"
         }
     ],
     "db_dir": "/path/to/fluscan/references/db_dir",
