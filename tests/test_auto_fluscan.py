@@ -302,3 +302,24 @@ def test_config_requires_db_dir(tmp_path):
     config_path.write_text(json.dumps(config))
     with pytest.raises(KeyError, match="db_dir"):
         config_module.load_config(str(config_path))
+
+
+def test_config_merges_notification_system_config(tmp_path):
+    config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS}
+    system_config = {"auth_url": "https://auth", "email_url": "https://email", "client_id": "id",
+                     "client_secret": "secret", "sender_email": "noreply@example.org"}
+    system_config_path = tmp_path / "notification.json"
+    system_config_path.write_text(json.dumps(system_config))
+    notification = {"system_config_file": str(system_config_path),
+                    "recipient_email_addresses": ["someone@example.org"], "send_notification_emails": True}
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({**config, "notification": notification}))
+    assert config_module.load_config(str(config_path))["notification"] == {**notification, **system_config}
+
+    system_config_path.write_text(json.dumps({**system_config, "client_secret": ""}))
+    with pytest.raises(KeyError, match="notification.client_secret"):
+        config_module.load_config(str(config_path))
+
+    system_config_path.unlink()
+    with pytest.raises(FileNotFoundError):
+        config_module.load_config(str(config_path))

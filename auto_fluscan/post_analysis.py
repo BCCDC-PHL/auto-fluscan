@@ -20,6 +20,10 @@ from auto_fluscan.submodules import collect_files as collect_files_module
 SUMMARY_VCF_GLOB = os.path.join("*", "*", "nextclade", "*_nc_final.vcf")
 
 
+def status_csv_path(config, run_id):
+    return os.path.abspath(os.path.join(config['summary_output_dir'], run_id, f'{run_id}_fluscan_status.csv'))
+
+
 def collect_results(config, run, isolates, dry_run=False, only_missing=False):
     """
     Copy a finished run's outputs matching ``summary_globs`` into ``summary_output_dir/<run_id>/``,
@@ -37,7 +41,7 @@ def collect_results(config, run, isolates, dry_run=False, only_missing=False):
 
     summary_dir = os.path.abspath(os.path.join(config['summary_output_dir'], run_id))
     os.makedirs(summary_dir, exist_ok=True)
-    status_csv_path = os.path.join(summary_dir, f'{run_id}_fluscan_status.csv')
+    status_csv = status_csv_path(config, run_id)
 
     sources = set()
     if any(i['status'] == 'queued' for i in isolates):
@@ -58,13 +62,13 @@ def collect_results(config, run, isolates, dry_run=False, only_missing=False):
         except OSError as e:
             logging.error(json.dumps({"event_type": "collect_file_failed", "run_id": run_id, "source_path": rel_path, "error": str(e)}))
 
-    if not (only_missing and os.path.exists(status_csv_path)):
+    if not (only_missing and os.path.exists(status_csv)):
         try:
-            _write_status_csv(run, isolates, status_csv_path)
+            _write_status_csv(run, isolates, status_csv)
         except Exception as e:
             logging.error(json.dumps({"event_type": "write_status_csv_failed", "run_id": run_id, "error": str(e)}))
 
-    if config.get('delete_work_dir') and os.path.exists(status_csv_path) and os.path.isdir(run['work_dir']):
+    if config.get('delete_work_dir') and os.path.exists(status_csv) and os.path.isdir(run['work_dir']):
         shutil.rmtree(run['work_dir'], ignore_errors=True)
         logging.debug(json.dumps({"event_type": "work_dir_deleted", "work_dir": run['work_dir']}))
 

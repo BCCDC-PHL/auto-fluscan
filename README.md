@@ -59,6 +59,7 @@ Copy `config-template.json` and edit the paths.
 | `excluded_runs_list` | Optional file of run IDs to skip, one per line |
 | `analysis_work_dir` | Nextflow work directories |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
+| `notification` | Optional; see [Notification emails](#notification-emails) |
 | `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. Each copy keeps its relative path. Defaults to the aggregate QC tables, `sample_ids.csv`, `db_selection.tsv`, `genoflu_summary.tsv`, the Nextflow report, nextclade final VCFs and all watchlist hit TSVs (see `config-template.json`) |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
@@ -120,6 +121,43 @@ so a broken setup (a wrong `nextflow_path`, a conda environment that will not
 build) fails one run per scan instead of every pending run. A run that fails before any pipeline starts, such as one
 with an unreadable run summary, has no output directory yet: it is logged as
 `run_failed` and tried again next scan.
+
+## Notification emails
+
+When `notification.send_notification_emails` is true, each run that finishes
+analysis sends an HTML email listing every isolate's row from the status CSV,
+with a count per status. The same transport and config are used by auto-cpo and
+the other BCCDC-PHL auto-* tools.
+
+```json
+"notification": {
+    "system_config_file": "/path/to/notification/config.json",
+    "recipient_email_addresses": ["someone@example.org"],
+    "send_notification_emails": true
+}
+```
+
+`system_config_file` holds the notification API settings and credentials, kept out
+of the main config. Its keys are merged into `notification`:
+
+```json
+{
+    "auth_url": "https://notification.service/oauth2/token",
+    "email_url": "https://notification.service/email",
+    "client_id": "",
+    "client_secret": "",
+    "sender_email": "do-not-reply@institution.org"
+}
+```
+
+Config loading fails if `system_config_file` is missing or, with emails on, any
+of these keys or `recipient_email_addresses` is empty. Emails need the
+`notification` extra (`requests`, `jinja2`). Each email's HTML is also written
+to `<summary_output_dir>/<run_id>/<run_id>_notification_email.html`, before
+sending, so a failed send can still be inspected. Send failures are logged as
+`email_authentication_failed`, `email_send_failed` or
+`send_notification_email_failed` and do not stop the scan; the email is not
+retried.
 
 ## VCF groups
 
@@ -374,6 +412,7 @@ run directory after its marker is written will not be noticed.
 | `pre_analysis.py` | Run summary to sample sheet |
 | `analysis.py` | Prepare, build and run each pipeline's `nextflow run` command |
 | `post_analysis.py` | Collect fluscan tables, write the status CSV, start the VCF group merge and file collections |
+| `notification.py` | Run-complete email through the MCMS notification API; HTML template in `templates/` |
 | `parsers.py` | CSV helpers |
 | `submodules/vcf_group_merge.py` | VCF groups |
 | `submodules/collect_files.py` | File collections |
@@ -385,4 +424,5 @@ PYTHONPATH=. python -m pytest tests
 bash tests/test_sync_nextcloud_batches.sh
 ```
 
-The end-to-end VCF group tests are skipped when `bcftools` is not on `PATH`.
+The end-to-end VCF group tests are skipped when `bcftools` is not on `PATH`, and
+the notification tests when `requests` or `jinja2` is not installed.
