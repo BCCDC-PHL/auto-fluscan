@@ -365,13 +365,60 @@ relative path (for example `aggregate/sample_ids.csv`,
 | Column | Meaning |
 |--------|---------|
 | `run_id`, `FastQID` | Run folder name and FASTA file stem |
-| `subtype` | Subtype fluscan-nf detected, from `aggregate/db_selection.tsv`; blank when it chose no bundle |
+| `subtype` | Subtype fluscan-nf detected, from `aggregate/db_selection.tsv`; blank unless `selection_status` is `assigned` |
 | `sample_id` | fluscan's cleaned sample ID, from its `aggregate/sample_ids.csv`; names the per-sample output folder |
 | `db` | Bundle fluscan-nf ran the isolate against, from `aggregate/sample_ids.csv`; blank when not analysed |
-| `selection_status` | fluscan-nf's bundle selection result from `aggregate/db_selection.tsv`: `assigned`, `missing_segment`, `no_hit`, `disagree` or `below_threshold` |
-| `status` | `analysed`, `no_output` (sent to fluscan, no VCF from one or both branches), `unassigned` (fluscan-nf chose no bundle) or `skipped_no_fasta` (broken symlink) |
+| `selection_status` | fluscan-nf's bundle selection result from `aggregate/db_selection.tsv`; see [`selection_status`](#selection_status) |
+| `status` | The isolate's outcome in auto-fluscan; see [`status`](#status) |
 | `paftools_vcfs`, `nextclade_vcfs` | Final VCFs per branch, out of 8 segments |
-| `<segment>_status`, `<segment>_reasons`, `<segment>_coverage_pct` | Nextclade QC for each segment, in the order PB2, PB1, PA, HA, NP, NA, M, NS, copied from fluscan-nf's `aggregate/nextclade_qc_summary.tsv` (see its README for the thresholds). `status` is `PASS`, `WARN` or `FAIL`, with comma-separated `reasons` (`coverage`, `not_aligned`, `frameshift`, `stop_codons`); `coverage_pct` is `NA` when the segment did not align. A segment Nextclade did not see for a sample it ran on is `MISSING` / `not_in_consensus` with blank coverage. All three are blank for an isolate Nextclade did not run on |
+| `<segment>_status`, `<segment>_reasons`, `<segment>_coverage_pct` | Nextclade QC for each segment, in the order PB2, PB1, PA, HA, NP, NA, M, NS, copied from fluscan-nf's `aggregate/nextclade_qc_summary.tsv`; see [segment QC](#segment-qc). `coverage_pct` is the percentage of the reference covered by called (non-N) bases: `NA` when the segment did not align, blank when it is `MISSING` or Nextclade did not run on the isolate |
+
+### Status values
+
+#### `status`
+
+| Value | Meaning |
+|-------|---------|
+| `analysed` | fluscan-nf wrote at least one paftools and one Nextclade final VCF |
+| `no_output` | Sent to fluscan-nf, but one or both branches wrote no final VCF. Includes an isolate fluscan-nf dropped at consensus preparation, which is then missing from `sample_ids.csv` |
+| `unassigned` | fluscan-nf chose no bundle, so neither branch ran; `selection_status` says why |
+| `skipped_no_fasta` | The consensus FASTA symlink is broken, so the isolate was not sent to fluscan-nf |
+
+#### `selection_status`
+
+fluscan-nf BLASTs each sample's HA and NA against every bundle in `--db_dir` and checks
+these in order; the first that applies is the value.
+
+| Value | Meaning |
+|-------|---------|
+| `missing_segment` | The consensus has no HA or no NA |
+| `no_hit` | HA or NA has no BLAST hit in any bundle |
+| `disagree` | The top HA and top NA hits are in different bundles |
+| `below_threshold` | Both top hits are in one bundle, but one is under `--db_select_min_identity` (default 75%) or `--db_select_min_coverage` (default 0.5) |
+| `assigned` | Both top hits are in one bundle and pass both cutoffs; that bundle is `db` |
+| blank | The sample did not go through selection: its bundle came from a samplesheet `DB` cell or `--db`, fluscan-nf is older than v1.2.0, or the isolate was not sent to fluscan-nf |
+
+#### Segment QC
+
+`<segment>_status`:
+
+| Value | Meaning |
+|-------|---------|
+| `PASS` | No QC reasons; final VCF written |
+| `WARN` | Only reason is `coverage`; final VCF still written |
+| `FAIL` | `not_aligned`, `frameshift` or `stop_codons`, possibly with `coverage`; no final VCF for this segment |
+| `MISSING` | Nextclade ran on the sample, but this segment is not in its consensus |
+| blank | Nextclade did not run on the isolate; `status` says why |
+
+`<segment>_reasons` is comma-separated, e.g. `stop_codons,coverage`:
+
+| Value | Meaning |
+|-------|---------|
+| `coverage` | Called bases cover less than `--consensus_coverage_pass_pct` (default 90) percent of the reference |
+| `not_aligned` | Nextclade could not align the segment |
+| `frameshift` | Nextclade's frameshift QC is `mediocre` or `bad` |
+| `stop_codons` | Nextclade's stop-codon QC is `bad` |
+| `not_in_consensus` | Goes with `MISSING` |
 
 ## Nextcloud transfer
 
