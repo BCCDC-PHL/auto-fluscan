@@ -30,7 +30,8 @@ per-sample flumut tables, into one file each.
 
 The core uses the Python standard library only, and the same structured-JSON
 logging as auto-nfflu. The VCF groups step also needs pandas, epiweeks and
-bcftools (all in `environment.yml`). It needs fluscan-nf v1.2.0 or later, which
+bcftools. `conda env create -f environment.yml`, run from a checkout, installs
+these, auto-fluscan itself and [pyslurm](https://github.com/jpalmer37/pyslurm). It needs fluscan-nf v1.2.0 or later, which
 selects bundles from `--db_dir`, lists unanalysed samples in `aggregate/sample_ids.csv`
 and runs GenoFLU.
 
