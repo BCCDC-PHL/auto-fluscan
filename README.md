@@ -370,6 +370,7 @@ relative path (for example `aggregate/sample_ids.csv`,
 | `selection_status` | fluscan-nf's bundle selection result from `aggregate/db_selection.tsv`: `assigned`, `missing_segment`, `no_hit`, `disagree` or `below_threshold` |
 | `status` | `analysed`, `no_output` (sent to fluscan, no VCF from one or both branches), `unassigned` (fluscan-nf chose no bundle) or `skipped_no_fasta` (broken symlink) |
 | `paftools_vcfs`, `nextclade_vcfs` | Final VCFs per branch, out of 8 segments |
+| `<segment>_status`, `<segment>_reasons`, `<segment>_coverage_pct` | Nextclade QC for each segment, in the order PB2, PB1, PA, HA, NP, NA, M, NS, copied from fluscan-nf's `aggregate/nextclade_qc_summary.tsv` (see its README for the thresholds). `status` is `PASS`, `WARN` or `FAIL`, with comma-separated `reasons` (`coverage`, `not_aligned`, `frameshift`, `stop_codons`); `coverage_pct` is `NA` when the segment did not align. A segment Nextclade did not see for a sample it ran on is `MISSING` / `not_in_consensus` with blank coverage. All three are blank for an isolate Nextclade did not run on |
 
 ## Nextcloud transfer
 

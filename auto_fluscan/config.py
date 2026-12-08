@@ -24,6 +24,7 @@ DEFAULTS = {
     "summary_globs": [                       # relative to fluscan-nf's outdir; copied to the summary dir keeping that path
         "aggregate/consensus_qc_summary.tsv",
         "aggregate/paftools_qc_summary.tsv",
+        "aggregate/nextclade_qc_summary.tsv",
         "aggregate/sample_ids.csv",
         "aggregate/db_selection.tsv",
         "aggregate/genoflu_summary.tsv",
