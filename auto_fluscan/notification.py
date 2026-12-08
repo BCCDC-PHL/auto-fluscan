@@ -74,12 +74,12 @@ def _collect_email_data(config: dict, run_id: str) -> dict:
 def send_notification_email(config: dict, run_id: str) -> None:
     """
     Email the run's status summary to ``notification.recipient_email_addresses``.
-    The rendered HTML is also written to ``<summary_output_dir>/<run_id>/<run_id>_notification_email.html``.
+    The rendered HTML is also written to ``<analysis_output_dir>/<run_id>/<run_id>_notification_email.html``.
     """
     notification_config = config['notification']
     email_body = _prepare_email_body(_collect_email_data(config, run_id), notification_config)
 
-    html_path = os.path.join(os.path.dirname(post_analysis.status_csv_path(config, run_id)), f"{run_id}_notification_email.html")
+    html_path = os.path.join(config['analysis_output_dir'], run_id, f"{run_id}_notification_email.html")
     with open(html_path, 'w') as f:
         f.write(email_body['email']['body'] + '\n')
 

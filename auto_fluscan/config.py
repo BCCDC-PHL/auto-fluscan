@@ -57,7 +57,7 @@ def load_config(config_path: str) -> dict:
 
     :raises KeyError: if a required top-level, workflow or enabled submodule key is missing,
         or a notification key when ``notification.send_notification_emails`` is true.
-    :raises FileNotFoundError: if ``notification.system_config_file`` is set but missing.
+    :raises FileNotFoundError: if emails are on and ``notification.system_config_file`` is missing.
     :raises ValueError: if two workflows share a name or output dir, the pipelines
         lack fluscan-nf or include one with no prepare function, or
         ``submodule_params.vcf_group_merge`` has an unknown key, a program name that is
@@ -87,14 +87,12 @@ def load_config(config_path: str) -> dict:
             raise ValueError(f"submodule_params.collect_files must be a list of objects: {collections!r}")
         missing += [f"submodule_params.collect_files[{i}].{key}" for i, collection in enumerate(collections)
                     for key in COLLECT_FILES_REQUIRED_KEYS if key not in collection]
-    notification = config.get('notification')
-    if notification is not None:
-        system_config_file = notification.get('system_config_file')
-        if system_config_file:
-            with open(system_config_file, 'r') as f:
+    notification = config.get('notification', {})
+    if notification.get('send_notification_emails'):
+        if notification.get('system_config_file'):
+            with open(notification['system_config_file'], 'r') as f:
                 notification.update(json.load(f))
-        if notification.get('send_notification_emails'):
-            missing += [f"notification.{key}" for key in NOTIFICATION_REQUIRED_KEYS if not notification.get(key)]
+        missing += [f"notification.{key}" for key in NOTIFICATION_REQUIRED_KEYS if not notification.get(key)]
     if missing:
         logging.error(json.dumps({
             "event_type": "config_missing_required_keys",

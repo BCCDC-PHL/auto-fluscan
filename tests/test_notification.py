@@ -50,7 +50,7 @@ def _notifying_run(tmp_path, monkeypatch, auth_status):
     monkeypatch.setattr(notification.requests, "post", fake_post)
 
     assert core.analyze_run(config, run)
-    html_path = os.path.join(config["summary_output_dir"], RUN_ID, f"{RUN_ID}_notification_email.html")
+    html_path = os.path.join(config["analysis_output_dir"], RUN_ID, f"{RUN_ID}_notification_email.html")
     return posts, html_path
 
 

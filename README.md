@@ -150,10 +150,10 @@ of the main config. Its keys are merged into `notification`:
 }
 ```
 
-Config loading fails if `system_config_file` is missing or, with emails on, any
+With emails on, config loading fails if `system_config_file` is missing or any
 of these keys or `recipient_email_addresses` is empty. Emails need the
 `notification` extra (`requests`, `jinja2`). Each email's HTML is also written
-to `<summary_output_dir>/<run_id>/<run_id>_notification_email.html`, before
+to `<analysis_output_dir>/<run_id>/<run_id>_notification_email.html`, before
 sending, so a failed send can still be inspected. Send failures are logged as
 `email_authentication_failed`, `email_send_failed` or
 `send_notification_email_failed` and do not stop the scan; the email is not
