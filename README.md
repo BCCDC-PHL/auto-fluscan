@@ -126,7 +126,8 @@ with an unreadable run summary, has no output directory yet: it is logged as
 
 When `notification.send_notification_emails` is true, each run that finishes
 analysis sends an HTML email listing every isolate's row from the status CSV,
-with a count per status. The same transport and config are used by auto-cpo and
+with a count per status and a grid of each isolate's Nextclade QC status per
+segment. The same transport and config are used by auto-cpo and
 the other BCCDC-PHL auto-* tools.
 
 ```json

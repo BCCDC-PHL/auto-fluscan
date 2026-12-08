@@ -22,6 +22,10 @@
     .status-analysed { color: #0c9261; font-weight: bold; }
     .status-unassigned { color: #b8860b; font-weight: bold; }
     .status-other { color: #df3023; font-weight: bold; }
+    .seg-pass { color: #0c9261; font-weight: bold; }
+    .seg-warn { color: #b8860b; font-weight: bold; }
+    .seg-fail, .seg-missing { color: #df3023; font-weight: bold; }
+    .seg-na { color: #999999; }
   </style>
 </head>
 <body>
@@ -46,6 +50,32 @@
       <tr>
         <td>{{ status }}</td>
         <td style="text-align:right;">{{ count }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h3>Segment QC (Nextclade)</h3>
+  <p>
+    Nextclade QC status per segment. Reasons and coverage are in <tt>{{ run_id }}_fluscan_status.csv</tt>.
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th>Sample ID</th>
+        {% for segment in segments %}
+        <th>{{ segment }}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for isolate in isolates %}
+      <tr>
+        <td>{{ isolate.sample_id or isolate.FastQID }}</td>
+        {% for segment in segments %}
+        {% set segment_status = isolate[segment ~ '_status'] or 'N/A' %}
+        <td class="seg-{{ segment_status|lower|replace('/', '') }}">{{ segment_status }}</td>
+        {% endfor %}
       </tr>
       {% endfor %}
     </tbody>

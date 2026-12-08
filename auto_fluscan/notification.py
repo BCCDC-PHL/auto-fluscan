@@ -60,13 +60,14 @@ def _prepare_email_body(email_data: dict, notification_config: dict) -> dict:
 
 
 def _collect_email_data(config: dict, run_id: str) -> dict:
-    """Return the template data for a run: its rows from the status CSV and a count per status."""
+    """Return the template data for a run: its rows from the status CSV, the segment order, and a count per status."""
     isolates = parsers.read_csv(post_analysis.status_csv_path(config, run_id))
     status_counts = collections.Counter(isolate['status'] for isolate in isolates)
     return {
         "run_id": run_id,
         "workflow": config['name'],
         "isolates": isolates,
+        "segments": post_analysis.SEGMENTS,
         "status_counts": dict(sorted(status_counts.items())),
     }
 

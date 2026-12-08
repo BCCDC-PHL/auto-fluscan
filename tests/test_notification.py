@@ -37,6 +37,12 @@ def _notifying_run(tmp_path, monkeypatch, auth_status):
         os.makedirs(os.path.join(run["output_dir"], "aggregate"))
         parsers.write_csv([{"input_id": "S1", "sample_id": "S1", "db": "chicken2021"}],
                           os.path.join(run["output_dir"], "aggregate", "sample_ids.csv"))
+        # PA is absent, so it shows as MISSING.
+        parsers.write_csv([{"sample_id": "S1", "segment": segment, "status": status, "reasons": reasons, "coverage_pct": "100.000"}
+                           for segment, status, reasons in (
+                               ("PB2", "PASS", ""), ("PB1", "FAIL", "stop_codons"), ("HA", "WARN", "coverage"),
+                               ("NP", "PASS", ""), ("NA", "PASS", ""), ("M", "PASS", ""), ("NS", "PASS", ""))],
+                          os.path.join(run["output_dir"], "aggregate", "nextclade_qc_summary.tsv"), delimiter="\t")
         return True
     monkeypatch.setattr(analysis, "run_pipeline", fake_pipeline)
 
@@ -64,7 +70,8 @@ def test_run_complete_email_is_sent(tmp_path, monkeypatch, caplog):
     email = email_request["json"]["email"]
     assert email["to"] == ["someone@example.org"]
     assert email["subject"] == f"[auto-fluscan] Analysis Complete: {RUN_ID} (test)"
-    for text in ("S1", "25-7015--WLH25-1607", "S3", "S4", "skipped_no_fasta"):
+    for text in ("S1", "25-7015--WLH25-1607", "S3", "S4", "skipped_no_fasta", "Segment QC",
+                 '"seg-fail">FAIL', '"seg-warn">WARN', '"seg-missing">MISSING', '"seg-na">N/A'):
         assert text in email["body"]
     with open(html_path) as f:
         assert f.read() == email["body"] + "\n"
