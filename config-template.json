@@ -60,7 +60,17 @@
             "root": "/path/to/vcf_groups",
             "programs": {
                 "seasonal": {
-                    "H1N1": ["epiweek", "Nextclade_subclade"]
+                    "H1N1": {
+                        "epiweek": {},
+                        "Nextclade_subclade": {},
+                        "outbreak_details": {
+                            "match": {
+                                "Pediatric_severe_outcome_Nov2026": "pediatric.*severe.*nov.*2026"
+                            },
+                            "include_other": false
+                        }
+                    },
+                    "H3N2": ["epiweek", "Nextclade_subclade"]
                 },
                 "avian": {
                     "H5N1": ["epiweek", "GenoFLU_Genotype"]

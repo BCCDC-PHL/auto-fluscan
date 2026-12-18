@@ -5,7 +5,7 @@ outputs per segment and reference.
 Each program folder under the root holds ``line_lists/``, ``groups/`` and ``outputs/``.
 The newest line list in ``line_lists/`` puts each sample of a configured subtype in a
 ``<subtype>/<group_by>/<label>`` group for each of that subtype's groupings (``epiweek``
-or a line-list column). Each group's staging folder in ``groups/`` holds symlinks to the
+or a line-list column, optionally narrowed to values matching configured regexes). Each group's staging folder in ``groups/`` holds symlinks to the
 group's VCFs and a ``sha256.txt`` of them; a group whose hashes changed, or whose outputs
 are missing, is merged again with bcftools into a multi-sample and a pooled VCF in each
 ``outputs/<subtype>/<group_by>/<SEGMENT>/<ref>`` folder its samples have. A group left
@@ -77,16 +77,31 @@ def read_line_list(path, subtypes):
     return df
 
 
-def group_samples(df, group_by):
+def group_samples(df, group_by, match=None, include_other=False):
     """
     Return ``{(subtype, label): sorted sample IDs}`` for ``group_by``: ``epiweek`` (the CDC
     epiweek of ``collection_date``, labelled ``<year>-epiweek<NN>``) or a column whose
-    cleaned value is the label. Rows with no group are dropped. Returns None when the
-    line list has no such column.
+    cleaned value is the label. With ``match`` (``{label: regex}``), a column row joins each
+    label whose regex it contains, ignoring case, and with ``include_other`` a row matching
+    none goes to ``other``; unmatched values are logged. Rows with no group are dropped.
+    Returns None when the line list has no such column.
     """
     column = "collection_date" if group_by == "epiweek" else group_by
     if column not in df:
         return None
+    if match:
+        rows = df[~df[column].isin(NO_VALUE)]
+        hits = {label: rows[column].map(re.compile(pattern, re.IGNORECASE).search).notna()
+                for label, pattern in match.items()}
+        matched = pd.DataFrame(hits, index=rows.index).any(axis=1)
+        if include_other:
+            hits["other"] = ~matched
+        unmatched = rows.loc[~matched, column].value_counts()
+        if len(unmatched):
+            logging.info(json.dumps({"event_type": "group_values_unmatched", "group_by": group_by,
+                                     "subtypes": sorted(rows["subtype"].unique()), "values": unmatched.to_dict()}))
+        return {(subtype, label): sorted(group["FastQID"])
+                for label, hit in hits.items() for subtype, group in rows[hit].groupby("subtype")}
     if group_by == "epiweek":
         dates = pd.to_datetime(df[column], format="%Y-%m-%d", errors="coerce")
         weeks = dates.dt.date.map(epiweeks.Week.fromdate, na_action="ignore")
@@ -266,7 +281,8 @@ def merge_vcf_groups(root, programs, vcf_globs):
     """
     Bring every group's staging folder and merged VCFs up to date under
     ``<root>/<program>/``, for each program's subtypes and their groupings in
-    ``{program: {subtype: [group_by, ...]}}``, and delete the staging folder and outputs of
+    ``{program: {subtype: [group_by, ...]}}`` or ``{program: {subtype: {group_by: options}}}``,
+    where options are ``group_samples``'s ``match`` and ``include_other``, and delete the staging folder and outputs of
     any group left with no VCFs. One group's failure is logged and does not stop the
     others. Nothing is done when ``root`` is missing, and nothing is deleted for a program
     with no line list or no group with VCFs, nor for a grouping whose column is missing.
@@ -281,6 +297,8 @@ def merge_vcf_groups(root, programs, vcf_globs):
     index = index_vcfs(vcf_globs)
     merged = []
     for program, subtypes in programs.items():
+        subtypes = {subtype: names if isinstance(names, dict) else dict.fromkeys(names, {})
+                    for subtype, names in subtypes.items()}
         line_list_dir, groups_dir, output_dir = (root / program / name for name in ("line_lists", "groups", "outputs"))
         line_list_dir.mkdir(parents=True, exist_ok=True)
         line_list = latest_line_list(line_list_dir)
@@ -291,8 +309,10 @@ def merge_vcf_groups(root, programs, vcf_globs):
         active, processed, group_counts, without_vcfs = set(), [], {}, set()
         for name in dict.fromkeys(name for names in subtypes.values() for name in names):
             listed = [subtype for subtype, names in subtypes.items() if name in names]
-            groups = group_samples(df, name)
-            if groups is None:
+            # Options can differ per subtype, so each subtype is grouped on its own rows.
+            per_subtype = {subtype: group_samples(df[df["subtype"] == subtype], name, **subtypes[subtype][name])
+                           for subtype in listed}
+            if None in per_subtype.values():
                 logging.warning(json.dumps({"event_type": "group_by_column_missing", "program": program, "group_by": name,
                                             "subtypes": listed, "line_list": line_list.name}))
                 continue
@@ -300,9 +320,7 @@ def merge_vcf_groups(root, programs, vcf_globs):
             for subtype in listed:
                 processed.append(Path(subtype, grouping))
                 group_counts[f"{subtype}/{grouping}"] = 0
-            for (subtype, label), ids in groups.items():
-                if subtype not in listed:
-                    continue
+            for (subtype, label), ids in (item for groups in per_subtype.values() for item in groups.items()):
                 found = {i: index[i] for i in ids if i in index}
                 without_vcfs.update(i for i in ids if i not in index)
                 if not found:

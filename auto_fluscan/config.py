@@ -44,6 +44,8 @@ REQUIRED_KEYS = (
 )
 REQUIRED_WORKFLOW_KEYS = ("name", "nfflu_summary_dir", "analysis_output_dir", "summary_output_dir")
 VCF_GROUP_MERGE_KEYS = ("root", "programs")
+GROUPING_OPTION_KEYS = ("match", "include_other")
+FOLDER_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 COLLECT_FILES_REQUIRED_KEYS = ("input", "output")
 
 
@@ -56,8 +58,11 @@ def load_config(config_path: str) -> dict:
     :raises ValueError: if two workflows share a name or output dir, the pipelines
         lack fluscan-nf or include one with no prepare function, or
         ``submodule_params.vcf_group_merge`` has an unknown key, a program name that is
-        not a folder name, or a program that is not a map of subtypes to non-empty lists of
-        groupings; or
+        not a folder name, a program that is not a map of subtypes to a non-empty list of
+        groupings or a non-empty map of groupings to options, or grouping options with an
+        unknown key, options on ``epiweek``, a ``match`` that is not a non-empty map of
+        folder-name labels other than ``other`` to valid regexes, or an ``include_other``
+        that is not a bool or comes without ``match``; or
         ``submodule_params.collect_files`` is not a list of objects, or one has an
         unknown key, a ``format`` other than ``csv`` or ``tsv``, an ``input`` that is
         neither a string nor a non-empty list of strings, an input or output not
@@ -98,13 +103,37 @@ def load_config(config_path: str) -> dict:
         if not isinstance(programs, dict):
             raise ValueError(f"submodule_params.vcf_group_merge.programs must map program names to subtypes: {programs!r}")
         for program, subtypes in programs.items():
-            if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", program):
+            if not FOLDER_NAME.fullmatch(program):
                 raise ValueError(f"submodule_params.vcf_group_merge program names must be folder names: {program!r}")
-            if not (isinstance(subtypes, dict) and subtypes and all(
-                    isinstance(names, list) and names and all(isinstance(name, str) for name in names)
-                    for names in subtypes.values())):
-                raise ValueError(f"submodule_params.vcf_group_merge.programs.{program} must map subtypes "
-                                 f"to non-empty lists of groupings: {subtypes!r}")
+            if not (isinstance(subtypes, dict) and subtypes):
+                raise ValueError(f"submodule_params.vcf_group_merge.programs.{program} must map subtypes to groupings: {subtypes!r}")
+            for subtype, names in subtypes.items():
+                where = f"submodule_params.vcf_group_merge.programs.{program}.{subtype}"
+                if isinstance(names, list) and all(isinstance(name, str) for name in names):
+                    names = dict.fromkeys(names, {})
+                if not (isinstance(names, dict) and names and all(isinstance(o, dict) for o in names.values())):
+                    raise ValueError(f"{where} must be a non-empty list of groupings or map of groupings to options: {names!r}")
+                for name, options in names.items():
+                    unknown = sorted(set(options) - set(GROUPING_OPTION_KEYS))
+                    if unknown:
+                        raise ValueError(f"Unknown {where}.{name} keys: {unknown}")
+                    if options and name == "epiweek":
+                        raise ValueError(f"{where}.epiweek takes no options: {options!r}")
+                    match = options.get('match')
+                    if 'include_other' in options and not (isinstance(options['include_other'], bool) and match is not None):
+                        raise ValueError(f"{where}.{name}.include_other must be true or false and needs match: {options!r}")
+                    if match is None:
+                        continue
+                    if not (isinstance(match, dict) and match and all(
+                            FOLDER_NAME.fullmatch(label) and label.lower() != "other" and isinstance(pattern, str)
+                            for label, pattern in match.items())):
+                        raise ValueError(f"{where}.{name}.match must map folder-name labels other than 'other' "
+                                         f"to regexes: {match!r}")
+                    for label, pattern in match.items():
+                        try:
+                            re.compile(pattern)
+                        except re.error as e:
+                            raise ValueError(f"{where}.{name}.match.{label} is not a valid regex: {e}") from e
 
     if collections is not None:
         for i, collection in enumerate(collections):

@@ -130,6 +130,25 @@ def test_group_samples(tmp_path):
     assert vgm.group_samples(df, "GenoFLU_Genotype") is None
 
 
+def test_group_samples_match(tmp_path, caplog):
+    caplog.set_level("INFO")
+    path = tmp_path / "list.csv"
+    _line_list(path, [
+        ("S1", "", "H1N1", "Pediatric severe outcome_Nov2026"), ("S2", "", "H1N1", "pediatric  severe outcome - nov 2026"),
+        ("S3", "", "H1N1", "Non-BC"), ("S4", "", "H1N1", "NA"), ("S5", "", "H1N1", "Pediatric severe outcome_Nov2026; Non-BC"),
+    ], columns="FastQID,collection_date,subtype,outbreak_details")
+    df = vgm.read_line_list(path, ["H1N1"])
+    nov = {"PSO_Nov2026": r"pediatric.*severe.*nov.*2026"}
+    assert vgm.group_samples(df, "outbreak_details", {**nov, "Non-BC": "^non-bc"}) == {
+        ("H1N1", "PSO_Nov2026"): ["S1", "S2", "S5"], ("H1N1", "Non-BC"): ["S3"],
+    }
+    assert vgm.group_samples(df, "outbreak_details", nov, include_other=True) == {
+        ("H1N1", "PSO_Nov2026"): ["S1", "S2", "S5"], ("H1N1", "other"): ["S3"],
+    }
+    assert vgm.group_samples(df, "outbreak_details", nov) == {("H1N1", "PSO_Nov2026"): ["S1", "S2", "S5"]}
+    assert _event(caplog, "group_values_unmatched")["values"] == {"Non-BC": 1}
+
+
 def test_index_vcfs(tmp_path, caplog):
     first = _vcf(tmp_path / "a", "S1", "HA", [1])
     other_ref = _vcf(tmp_path / "a", "S1", "HA", [1], ref="refHA2")
@@ -290,6 +309,22 @@ def test_groupings_per_subtype(tmp_path, groups, caplog):
     assert "group_by_column_missing" not in caplog.text
     complete = [json.loads(r.message) for r in caplog.records if '"vcf_groups_complete"' in r.message]
     assert complete[-1]["group_counts"] == {"H5N1/epiweek": 1, "H5N2/epiweek": 1, "H5N1/GenoFLU_Genotype": 1}
+
+
+@needs_bcftools
+def test_match_groups(tmp_path, groups):
+    _relist(tmp_path, [("S2", "2026-03-03", "H1N1", "Peds Nov"), ("S3", "2026-03-04", "H1N1", "peds  nov"),
+                       ("S4", "2026-03-09", "H1N1", "Non-BC")], columns="FastQID,collection_date,subtype,outbreak_details")
+    match = {"match": {"Peds_Nov": r"peds\s*nov"}}
+    assert vgm.merge_vcf_groups(**_with(groups, seasonal={"H1N1": {"outbreak_details": {**match, "include_other": True}}})) == [
+        "seasonal/H1N1/outbreak_details/Peds_Nov", "seasonal/H1N1/outbreak_details/other", AVIAN_WEEK9]
+    out = _outputs(tmp_path) / "H1N1" / "outbreak_details"
+    assert _samples(out / "HA" / "refHA" / "Peds_Nov.vcf.gz") == ["S2", "S3"]
+
+    # Without include_other, the other group is removed.
+    assert vgm.merge_vcf_groups(**_with(groups, seasonal={"H1N1": {"outbreak_details": match}})) == []
+    assert not list(out.rglob("other*"))
+    assert not (_staging(tmp_path) / "H1N1" / "outbreak_details" / "other").exists()
 
 
 @needs_bcftools
@@ -457,14 +492,20 @@ def _config_file(tmp_path, vcf_group_merge):
 
 def test_config_vcf_group_merge(tmp_path):
     params = {"root": "vcf_groups",
-              "programs": {"seasonal": {"H1N1": ["epiweek"]}, "avian": {"H5N1": ["epiweek", "GenoFLU_Genotype"]}}}
+              "programs": {"seasonal": {"H1N1": ["epiweek"], "H3N2": {"epiweek": {}, "outbreak_details": {
+                  "match": {"PSO_Nov2026": "pediatric.*nov"}, "include_other": True}}},
+                           "avian": {"H5N1": ["epiweek", "GenoFLU_Genotype"]}}}
     assert config_module.load_config(_config_file(tmp_path, params))["submodule_params"]["vcf_group_merge"] == params
     for missing in ({"root": "vcf_groups"}, {**params, "programs": {}}):
         with pytest.raises(KeyError, match="vcf_group_merge.programs"):
             config_module.load_config(_config_file(tmp_path, missing))
     for bad in ({"group_by": ["epiweek"]}, {"programs": ["seasonal"]}, {"programs": {"../x": {"H1N1": ["epiweek"]}}},
                 {"programs": {".x": {"H1N1": ["epiweek"]}}}, {"programs": {"seasonal": {}}},
-                {"programs": {"seasonal": {"H1N1": []}}}, {"programs": {"seasonal": {"H1N1": "epiweek"}}}):
+                {"programs": {"seasonal": {"H1N1": []}}}, {"programs": {"seasonal": {"H1N1": "epiweek"}}},
+                *({"programs": {"seasonal": {"H1N1": {"outbreak_details": options}}}} for options in (
+                    {"values": ["x"]}, {"include_other": True}, {"match": {}}, {"match": {"other": "x"}},
+                    {"match": {"a b": "x"}}, {"match": {"x": "("}}, {"match": {"x": "x"}, "include_other": "yes"})),
+                {"programs": {"seasonal": {"H1N1": {"epiweek": {"match": {"x": "x"}}}}}}):
         with pytest.raises(ValueError, match="vcf_group_merge"):
             config_module.load_config(_config_file(tmp_path, {**params, **bad}))
 
