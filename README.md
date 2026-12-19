@@ -73,7 +73,7 @@ Copy `config-template.json` and edit the paths.
 | `pipelines[].parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations`, `emit_no_mature_vcf` |
 | `submodule_params.vcf_group_merge` | Optional; its presence turns on [VCF groups](#vcf-groups). Both keys below are required |
 | `submodule_params.vcf_group_merge.root` | Existing folder holding one `<program>/` folder per program |
-| `submodule_params.vcf_group_merge.programs` | Program name (its folder name) to `{subtype: [grouping, ...]}`. Each grouping is `epiweek` or a line-list column such as `Nextclade_subclade`. See [Subtypes and groupings](#subtypes-and-groupings) |
+| `submodule_params.vcf_group_merge.programs` | Program name (its folder name) to `{subtype: [grouping, ...]}` or `{subtype: {grouping: options}}`. Each grouping is `epiweek` or a line-list column such as `Nextclade_subclade`. See [Subtypes and groupings](#subtypes-and-groupings) and [Matching values](#matching-values) |
 | `submodule_params.collect_files` | Optional list of [file collections](#file-collections), each with the keys below |
 | `submodule_params.collect_files[].input` | A glob (`**` allowed) or a list of paths. Each must end in `.csv` or `.tsv` |
 | `submodule_params.collect_files[].output` | The collected file, ending in `.csv` or `.tsv`. Unique across collections |
@@ -189,6 +189,25 @@ To add a subtype, such as H5N2 for avian:
 Runs analysed before step 1 left its isolates `unassigned` and are not
 re-run; see [Completed and failed runs](#completed-and-failed-runs) to re-run one.
 
+A subtype's groupings can also be an object keyed by grouping, where each value holds
+that grouping's options. `{}` means no options, the same as listing the grouping:
+
+```json
+"seasonal": {
+    "H1N1": {
+        "epiweek": {},
+        "outbreak_details": {
+            "match": {
+                "Pediatric_severe_outcome_Nov2026": "pediatric.*severe.*nov.*2026",
+                "Pediatric_severe_outcome_Dec2026": "pediatric.*severe.*dec.*2026"
+            },
+            "include_other": false
+        }
+    },
+    "H3N2": ["epiweek", "Nextclade_subclade"]
+}
+```
+
 ### Groupings and labels
 
 Each grouping is built every pass, for the subtypes that list it:
@@ -201,6 +220,26 @@ Each grouping is built every pass, for the subtypes that list it:
   than letters, digits, `.`, `_` and `-` become `_`, and leading dots are dropped, so
   `D1.1` stays `D1.1` and `a/b` becomes `a_b`. The grouping folder name gets the same
   cleaning.
+
+### Matching values
+
+For a free-text column such as `outbreak_details`, `match` maps each label to a regex.
+The grouping then holds only those labels, instead of one group per value:
+
+- A cell joins a label when the regex is found anywhere in it, ignoring case. Anchor
+  with `^` and `$` to match the whole cell. A cell matching several regexes joins each
+  of those groups, so `Pediatric severe outcome_Nov2026; Non-BC` can land in two.
+- A label is its group's folder name, so it uses only letters, digits, `.`, `_` and
+  `-` and does not start with a dot. It cannot be `other`.
+- With `"include_other": true`, cells that match no regex go into an `other` group.
+  Blank, `NA` and `unassigned` cells never do. `include_other` needs `match`.
+- Values matching no regex are logged as `group_values_unmatched` with their counts,
+  so new spellings can be caught and added to a regex.
+- `epiweek` takes no options. It always reads `collection_date`.
+
+A label taken out of `match`, or `other` once `include_other` is off, is removed like
+any group that leaves its line list (see [Updates and removal](#updates-and-removal)).
+Renaming a label removes the old group's outputs and builds them under the new name.
 
 Rows with no group are dropped from that grouping only: a date that does not parse,
 or a blank, `NA` or `unassigned` value. A grouping whose column is missing from a
