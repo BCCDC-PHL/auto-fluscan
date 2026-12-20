@@ -96,6 +96,13 @@ def test_samplesheet_and_status(tmp_path):
     parsers.write_csv([{"sample_id": s, "status": status, "subtype": subtype} for s, status, subtype in
                        (("S1", "assigned", "H5N1"), ("S3", "no_hit", ""), ("WLH25-1607", "assigned", "H1N1"))],
                       os.path.join(aggregate, "db_selection.tsv"), delimiter="\t")
+    # S1's PA is absent from its consensus, so Nextclade has no row for it.
+    parsers.write_csv([{"sample_id": "S1", "segment": segment, "status": status, "reasons": reasons, "coverage_pct": coverage}
+                       for segment, status, reasons, coverage in (
+                           ("PB2", "FAIL", "not_aligned", "NA"), ("PB1", "FAIL", "stop_codons,coverage", "72.418"),
+                           ("HA", "WARN", "coverage", "85.000"), ("NP", "PASS", "", "100.000"),
+                           ("NA", "PASS", "", "100.000"), ("M", "PASS", "", "100.000"), ("NS", "PASS", "", "99.954"))],
+                      os.path.join(aggregate, "nextclade_qc_summary.tsv"), delimiter="\t")
     for branch in ("paftools", "nextclade"):
         os.makedirs(os.path.join(run["output_dir"], "S1", branch))
         open(os.path.join(run["output_dir"], "S1", branch, f"S1__ref__H5N1__HA_{branch}_final.vcf"), "w").close()
@@ -105,7 +112,7 @@ def test_samplesheet_and_status(tmp_path):
 
     post_analysis.collect_results(config, run, isolates)
     summary_dir = os.path.join(config["summary_output_dir"], RUN_ID)
-    for rel_path in ("aggregate/sample_ids.csv", "aggregate/db_selection.tsv", "S1/nextclade/S1__ref__H5N1__HA_nextclade_final.vcf",
+    for rel_path in ("aggregate/sample_ids.csv", "aggregate/db_selection.tsv", "aggregate/nextclade_qc_summary.tsv", "S1/nextclade/S1__ref__H5N1__HA_nextclade_final.vcf",
                      "S1/watchlist/nai/S1_HA_nai_nc_watchlist_hits.tsv", "S1/watchlist/nai/S1_HA_nai_pf_watchlist_hits.tsv"):
         assert os.path.exists(os.path.join(summary_dir, rel_path))
     assert not os.path.exists(os.path.join(summary_dir, "S1/paftools/S1__ref__H5N1__HA_paftools_final.vcf"))
@@ -116,6 +123,15 @@ def test_samplesheet_and_status(tmp_path):
         "S3": ("S3", "", "", "no_hit", "unassigned"),
         "S4": ("", "", "", "", "skipped_no_fasta"),
     }
+    by_id = {r["FastQID"]: r for r in status}
+    assert [(segment, *(by_id["S1"][f"{segment}_{field}"] for field in ("status", "reasons", "coverage_pct")))
+            for segment in post_analysis.SEGMENTS] == [
+        ("PB2", "FAIL", "not_aligned", "NA"), ("PB1", "FAIL", "stop_codons,coverage", "72.418"),
+        ("PA", "MISSING", "not_in_consensus", ""), ("HA", "WARN", "coverage", "85.000"),
+        ("NP", "PASS", "", "100.000"), ("NA", "PASS", "", "100.000"), ("M", "PASS", "", "100.000"),
+        ("NS", "PASS", "", "99.954"),
+    ]
+    assert all(by_id["S3"][f"{segment}_status"] == "" for segment in post_analysis.SEGMENTS)
 
     core._write_completion_marker(run, run["output_dir"], isolates)
     assert list(core.find_runs(config)) == []
@@ -301,4 +317,25 @@ def test_config_requires_db_dir(tmp_path):
     config_path = tmp_path / "config.json"
     config_path.write_text(json.dumps(config))
     with pytest.raises(KeyError, match="db_dir"):
+        config_module.load_config(str(config_path))
+
+
+def test_config_merges_notification_system_config(tmp_path):
+    config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS}
+    system_config = {"auth_url": "https://auth", "email_url": "https://email", "client_id": "id",
+                     "client_secret": "secret", "sender_email": "noreply@example.org"}
+    system_config_path = tmp_path / "notification.json"
+    system_config_path.write_text(json.dumps(system_config))
+    notification = {"system_config_file": str(system_config_path),
+                    "recipient_email_addresses": ["someone@example.org"], "send_notification_emails": True}
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({**config, "notification": notification}))
+    assert config_module.load_config(str(config_path))["notification"] == {**notification, **system_config}
+
+    system_config_path.write_text(json.dumps({**system_config, "client_secret": ""}))
+    with pytest.raises(KeyError, match="notification.client_secret"):
+        config_module.load_config(str(config_path))
+
+    system_config_path.unlink()
+    with pytest.raises(FileNotFoundError):
         config_module.load_config(str(config_path))

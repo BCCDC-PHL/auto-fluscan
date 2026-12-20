@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    h1, h2, h3 { color: #004a87; }
+    body { font-family: sans-serif; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 1em;
+    }
+    th, td {
+      border: 1px solid #ccc;
+      padding: 0.5em;
+      text-align: left;
+    }
+    th {
+      color: #004a87;
+      background-color: #f2f2f2;
+    }
+    .status-analysed { color: #0c9261; font-weight: bold; }
+    .status-unassigned { color: #b8860b; font-weight: bold; }
+    .status-other { color: #df3023; font-weight: bold; }
+    .seg-pass { color: #0c9261; font-weight: bold; }
+    .seg-warn { color: #b8860b; font-weight: bold; }
+    .seg-fail, .seg-missing { color: #df3023; font-weight: bold; }
+    .seg-na { color: #999999; }
+  </style>
+</head>
+<body>
+
+  <h2>Influenza Mutation Scan Summary: {{ run_id }}</h2>
+
+  <p>
+    The automated fluscan-nf analysis for run <tt>{{ run_id }}</tt> (workflow <tt>{{ workflow }}</tt>) has completed.
+    Below is the status of {{ isolates|length }} isolate{{ isolates|length != 1 and 's' or '' }}.
+  </p>
+
+  <h3>Status Counts</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Status</th>
+        <th style="text-align:right;">Isolates</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for status, count in status_counts.items() %}
+      <tr>
+        <td>{{ status }}</td>
+        <td style="text-align:right;">{{ count }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h3>Segment QC (Nextclade)</h3>
+  <p>
+    Nextclade QC status per segment. Reasons and coverage are in <tt>{{ run_id }}_fluscan_status.csv</tt>.
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th>Sample ID</th>
+        {% for segment in segments %}
+        <th>{{ segment }}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for isolate in isolates %}
+      <tr>
+        <td>{{ isolate.sample_id or isolate.FastQID }}</td>
+        {% for segment in segments %}
+        {% set segment_status = isolate[segment ~ '_status'] or 'N/A' %}
+        <td class="seg-{{ segment_status|lower|replace('/', '') }}">{{ segment_status }}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h3>Isolates</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>FastQ ID</th>
+        <th>Sample ID</th>
+        <th>Subtype</th>
+        <th>Reference Bundle</th>
+        <th>Status</th>
+        <th style="text-align:right;">paftools VCFs</th>
+        <th style="text-align:right;">Nextclade VCFs</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for isolate in isolates %}
+      <tr>
+        <td>{{ isolate.FastQID }}</td>
+        <td>{{ isolate.sample_id or 'N/A' }}</td>
+        <td>{{ isolate.subtype or 'N/A' }}</td>
+        <td>{{ isolate.db or 'N/A' }}</td>
+        {% if isolate.status == 'analysed' %}
+        <td class="status-analysed">
+        {% elif isolate.status == 'unassigned' %}
+        <td class="status-unassigned">
+        {% else %}
+        <td class="status-other">
+        {% endif %}
+          {{ isolate.status }}
+        </td>
+        <td style="text-align:right;">{{ isolate.paftools_vcfs }}</td>
+        <td style="text-align:right;">{{ isolate.nextclade_vcfs }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+</body>
+</html>

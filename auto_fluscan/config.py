@@ -3,7 +3,8 @@ Config loading for auto-fluscan.
 
 The config is a single JSON file (like auto-nfflu). ``load_config`` fills in
 defaults for optional keys and expands the excluded-runs list, so the rest of
-the code can read keys directly.
+the code can read keys directly. The JSON at ``notification.system_config_file``,
+which holds the notification API credentials, is merged into ``notification``.
 """
 
 import json
@@ -23,6 +24,7 @@ DEFAULTS = {
     "summary_globs": [                       # relative to fluscan-nf's outdir; copied to the summary dir keeping that path
         "aggregate/consensus_qc_summary.tsv",
         "aggregate/paftools_qc_summary.tsv",
+        "aggregate/nextclade_qc_summary.tsv",
         "aggregate/sample_ids.csv",
         "aggregate/db_selection.tsv",
         "aggregate/genoflu_summary.tsv",
@@ -47,6 +49,8 @@ VCF_GROUP_MERGE_KEYS = ("root", "programs")
 GROUPING_OPTION_KEYS = ("match", "include_other")
 FOLDER_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 COLLECT_FILES_REQUIRED_KEYS = ("input", "output")
+# Required when notification.send_notification_emails is true; all but the first usually come from system_config_file.
+NOTIFICATION_REQUIRED_KEYS = ("recipient_email_addresses", "auth_url", "email_url", "client_id", "client_secret", "sender_email")
 
 
 def load_config(config_path: str) -> dict:
@@ -54,7 +58,9 @@ def load_config(config_path: str) -> dict:
     Load the JSON config from ``config_path``, apply defaults, validate required
     keys, and expand the excluded-runs list.
 
-    :raises KeyError: if a required top-level, workflow or enabled submodule key is missing.
+    :raises KeyError: if a required top-level, workflow or enabled submodule key is missing,
+        or a notification key when ``notification.send_notification_emails`` is true.
+    :raises FileNotFoundError: if emails are on and ``notification.system_config_file`` is missing.
     :raises ValueError: if two workflows share a name or output dir, the pipelines
         lack fluscan-nf or include one with no prepare function, or
         ``submodule_params.vcf_group_merge`` has an unknown key, a program name that is
@@ -87,6 +93,12 @@ def load_config(config_path: str) -> dict:
             raise ValueError(f"submodule_params.collect_files must be a list of objects: {collections!r}")
         missing += [f"submodule_params.collect_files[{i}].{key}" for i, collection in enumerate(collections)
                     for key in COLLECT_FILES_REQUIRED_KEYS if key not in collection]
+    notification = config.get('notification', {})
+    if notification.get('send_notification_emails'):
+        if notification.get('system_config_file'):
+            with open(notification['system_config_file'], 'r') as f:
+                notification.update(json.load(f))
+        missing += [f"notification.{key}" for key in NOTIFICATION_REQUIRED_KEYS if not notification.get(key)]
     if missing:
         logging.error(json.dumps({
             "event_type": "config_missing_required_keys",

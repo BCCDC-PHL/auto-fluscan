@@ -151,7 +151,8 @@ def collect_missing_results(config):
 def analyze_run(config, run, dry_run=False):
     """
     Write the run's sample sheet, run each pipeline not yet complete in order,
-    marking each complete, then collect results. A run with nothing to analyse
+    marking each complete, then collect results and, if enabled, send the
+    notification email. A run with nothing to analyse
     skips the pipelines but still marks each complete. ``collect_missing_results``
     fills in collection later. Returns False at the first failed pipeline.
     """
@@ -175,6 +176,14 @@ def analyze_run(config, run, dry_run=False):
         post_analysis.collect_results(config, run, isolates, dry_run=dry_run)
     except Exception:
         logging.error(json.dumps({"event_type": "post_analysis_failed", "run_id": run_id, "error": traceback.format_exc()}))
+
+    if not dry_run and config.get('notification', {}).get('send_notification_emails'):
+        try:
+            # Imported here so requests and jinja2 are needed only when emails are enabled.
+            from auto_fluscan import notification
+            notification.send_notification_email(config, run_id)
+        except Exception:
+            logging.error(json.dumps({"event_type": "send_notification_email_failed", "run_id": run_id, "error": traceback.format_exc()}))
 
     logging.info(json.dumps({"event_type": "run_analysis_complete", "run_id": run_id, "dry_run": dry_run}))
     return True

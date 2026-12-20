@@ -18,6 +18,12 @@ from auto_fluscan.submodules import collect_files as collect_files_module
 
 # Where collect_results puts fluscan's Nextclade VCFs, under each workflow's summary_output_dir.
 SUMMARY_VCF_GLOB = os.path.join("*", "*", "nextclade", "*_nc_final.vcf")
+# Status CSV column order for the per-segment Nextclade QC columns.
+SEGMENTS = ("PB2", "PB1", "PA", "HA", "NP", "NA", "M", "NS")
+
+
+def status_csv_path(config, run_id):
+    return os.path.abspath(os.path.join(config['summary_output_dir'], run_id, f'{run_id}_fluscan_status.csv'))
 
 
 def collect_results(config, run, isolates, dry_run=False, only_missing=False):
@@ -37,7 +43,7 @@ def collect_results(config, run, isolates, dry_run=False, only_missing=False):
 
     summary_dir = os.path.abspath(os.path.join(config['summary_output_dir'], run_id))
     os.makedirs(summary_dir, exist_ok=True)
-    status_csv_path = os.path.join(summary_dir, f'{run_id}_fluscan_status.csv')
+    status_csv = status_csv_path(config, run_id)
 
     sources = set()
     if any(i['status'] == 'queued' for i in isolates):
@@ -58,13 +64,13 @@ def collect_results(config, run, isolates, dry_run=False, only_missing=False):
         except OSError as e:
             logging.error(json.dumps({"event_type": "collect_file_failed", "run_id": run_id, "source_path": rel_path, "error": str(e)}))
 
-    if not (only_missing and os.path.exists(status_csv_path)):
+    if not (only_missing and os.path.exists(status_csv)):
         try:
-            _write_status_csv(run, isolates, status_csv_path)
+            _write_status_csv(run, isolates, status_csv)
         except Exception as e:
             logging.error(json.dumps({"event_type": "write_status_csv_failed", "run_id": run_id, "error": str(e)}))
 
-    if config.get('delete_work_dir') and os.path.exists(status_csv_path) and os.path.isdir(run['work_dir']):
+    if config.get('delete_work_dir') and os.path.exists(status_csv) and os.path.isdir(run['work_dir']):
         shutil.rmtree(run['work_dir'], ignore_errors=True)
         logging.debug(json.dumps({"event_type": "work_dir_deleted", "work_dir": run['work_dir']}))
 
@@ -114,6 +120,12 @@ def _write_status_csv(run, isolates, status_csv_path):
     selections = {}
     if os.path.exists(selection_path):
         selections = {row['sample_id']: row for row in parsers.read_csv(selection_path, delimiter='\t')}
+    # One row per sample and segment Nextclade saw; a segment absent from the consensus has none.
+    nextclade_qc_path = os.path.join(aggregate_dir, 'nextclade_qc_summary.tsv')
+    nextclade_qc = {}
+    if os.path.exists(nextclade_qc_path):
+        for row in parsers.read_csv(nextclade_qc_path, delimiter='\t'):
+            nextclade_qc.setdefault(row['sample_id'], {})[row['segment']] = row
 
     status_rows = []
     for isolate in isolates:
@@ -128,7 +140,7 @@ def _write_status_csv(run, isolates, status_csv_path):
             status = 'unassigned'
         elif status == 'queued':
             status = 'analysed' if paftools_vcfs and nextclade_vcfs else 'no_output'
-        status_rows.append({
+        status_row = {
             "run_id": run_id,
             "FastQID": isolate['FastQID'],
             "sample_id": sample_id,
@@ -138,7 +150,18 @@ def _write_status_csv(run, isolates, status_csv_path):
             "status": status,
             "paftools_vcfs": paftools_vcfs,
             "nextclade_vcfs": nextclade_vcfs,
-        })
+        }
+        segments_qc = nextclade_qc.get(sample_id, {})
+        for segment in SEGMENTS:
+            if segment in segments_qc:
+                qc = segments_qc[segment]
+                values = (qc['status'], qc['reasons'], qc['coverage_pct'])
+            elif segments_qc:
+                values = ('MISSING', 'not_in_consensus', '')
+            else:
+                values = ('', '', '')
+            status_row.update(zip((f"{segment}_status", f"{segment}_reasons", f"{segment}_coverage_pct"), values))
+        status_rows.append(status_row)
 
     parsers.write_csv(status_rows, status_csv_path)
     logging.info(json.dumps({

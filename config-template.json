@@ -28,9 +28,17 @@
     "scan_interval_seconds": 3600,
     "analyze_runs_in_reverse_order": true,
     "delete_work_dir": true,
+    "notification": {
+        "system_config_file": "/path/to/notification/config.json",
+        "recipient_email_addresses": [
+            "someone@example.org"
+        ],
+        "send_notification_emails": false
+    },
     "summary_globs": [
         "aggregate/consensus_qc_summary.tsv",
         "aggregate/paftools_qc_summary.tsv",
+        "aggregate/nextclade_qc_summary.tsv",
         "aggregate/sample_ids.csv",
         "aggregate/db_selection.tsv",
         "aggregate/genoflu_summary.tsv",

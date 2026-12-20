@@ -60,6 +60,7 @@ Copy `config-template.json` and edit the paths.
 | `excluded_runs_list` | Optional file of run IDs to skip, one per line |
 | `analysis_work_dir` | Nextflow work directories |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
+| `notification` | Optional; see [Notification emails](#notification-emails) |
 | `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. Each copy keeps its relative path. Defaults to the aggregate QC tables, `sample_ids.csv`, `db_selection.tsv`, `genoflu_summary.tsv`, the Nextflow report, nextclade final VCFs and all watchlist hit TSVs (see `config-template.json`) |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
@@ -121,6 +122,44 @@ so a broken setup (a wrong `nextflow_path`, a conda environment that will not
 build) fails one run per scan instead of every pending run. A run that fails before any pipeline starts, such as one
 with an unreadable run summary, has no output directory yet: it is logged as
 `run_failed` and tried again next scan.
+
+## Notification emails
+
+When `notification.send_notification_emails` is true, each run that finishes
+analysis sends an HTML email listing every isolate's row from the status CSV,
+with a count per status and a grid of each isolate's Nextclade QC status per
+segment. The same transport and config are used by auto-cpo and
+the other BCCDC-PHL auto-* tools.
+
+```json
+"notification": {
+    "system_config_file": "/path/to/notification/config.json",
+    "recipient_email_addresses": ["someone@example.org"],
+    "send_notification_emails": true
+}
+```
+
+`system_config_file` holds the notification API settings and credentials, kept out
+of the main config. Its keys are merged into `notification`:
+
+```json
+{
+    "auth_url": "https://notification.service/oauth2/token",
+    "email_url": "https://notification.service/email",
+    "client_id": "",
+    "client_secret": "",
+    "sender_email": "do-not-reply@institution.org"
+}
+```
+
+With emails on, config loading fails if `system_config_file` is missing or any
+of these keys or `recipient_email_addresses` is empty. Emails need the
+`notification` extra (`requests`, `jinja2`). Each email's HTML is also written
+to `<analysis_output_dir>/<run_id>/<run_id>_notification_email.html`, before
+sending, so a failed send can still be inspected. Send failures are logged as
+`email_authentication_failed`, `email_send_failed` or
+`send_notification_email_failed` and do not stop the scan; the email is not
+retried.
 
 ## VCF groups
 
@@ -366,12 +405,60 @@ relative path (for example `aggregate/sample_ids.csv`,
 | Column | Meaning |
 |--------|---------|
 | `run_id`, `FastQID` | Run folder name and FASTA file stem |
-| `subtype` | Subtype fluscan-nf detected, from `aggregate/db_selection.tsv`; blank when it chose no bundle |
+| `subtype` | Subtype fluscan-nf detected, from `aggregate/db_selection.tsv`; blank unless `selection_status` is `assigned` |
 | `sample_id` | fluscan's cleaned sample ID, from its `aggregate/sample_ids.csv`; names the per-sample output folder |
 | `db` | Bundle fluscan-nf ran the isolate against, from `aggregate/sample_ids.csv`; blank when not analysed |
-| `selection_status` | fluscan-nf's bundle selection result from `aggregate/db_selection.tsv`: `assigned`, `missing_segment`, `no_hit`, `disagree` or `below_threshold` |
-| `status` | `analysed`, `no_output` (sent to fluscan, no VCF from one or both branches), `unassigned` (fluscan-nf chose no bundle) or `skipped_no_fasta` (broken symlink) |
+| `selection_status` | fluscan-nf's bundle selection result from `aggregate/db_selection.tsv`; see [`selection_status`](#selection_status) |
+| `status` | The isolate's outcome in auto-fluscan; see [`status`](#status) |
 | `paftools_vcfs`, `nextclade_vcfs` | Final VCFs per branch, out of 8 segments |
+| `<segment>_status`, `<segment>_reasons`, `<segment>_coverage_pct` | Nextclade QC for each segment, in the order PB2, PB1, PA, HA, NP, NA, M, NS, copied from fluscan-nf's `aggregate/nextclade_qc_summary.tsv`; see [segment QC](#segment-qc). `coverage_pct` is the percentage of the reference covered by called (non-N) bases: `NA` when the segment did not align, blank when it is `MISSING` or Nextclade did not run on the isolate |
+
+### Status values
+
+#### `status`
+
+| Value | Meaning |
+|-------|---------|
+| `analysed` | fluscan-nf wrote at least one paftools and one Nextclade final VCF |
+| `no_output` | Sent to fluscan-nf, but one or both branches wrote no final VCF. Includes an isolate fluscan-nf dropped at consensus preparation, which is then missing from `sample_ids.csv` |
+| `unassigned` | fluscan-nf chose no bundle, so neither branch ran; `selection_status` says why |
+| `skipped_no_fasta` | The consensus FASTA symlink is broken, so the isolate was not sent to fluscan-nf |
+
+#### `selection_status`
+
+fluscan-nf BLASTs each sample's HA and NA against every bundle in `--db_dir` and checks
+these in order; the first that applies is the value.
+
+| Value | Meaning |
+|-------|---------|
+| `missing_segment` | The consensus has no HA or no NA |
+| `no_hit` | HA or NA has no BLAST hit in any bundle |
+| `disagree` | The top HA and top NA hits are in different bundles |
+| `below_threshold` | Both top hits are in one bundle, but one is under `--db_select_min_identity` (default 75%) or `--db_select_min_coverage` (default 0.5) |
+| `assigned` | Both top hits are in one bundle and pass both cutoffs; that bundle is `db` |
+| blank | The sample did not go through selection: its bundle came from a samplesheet `DB` cell or `--db`, fluscan-nf is older than v1.2.0, or the isolate was not sent to fluscan-nf |
+
+#### Segment QC
+
+`<segment>_status`:
+
+| Value | Meaning |
+|-------|---------|
+| `PASS` | No QC reasons; final VCF written |
+| `WARN` | Only reason is `coverage`; final VCF still written |
+| `FAIL` | `not_aligned`, `frameshift` or `stop_codons`, possibly with `coverage`; no final VCF for this segment |
+| `MISSING` | Nextclade ran on the sample, but this segment is not in its consensus |
+| blank | Nextclade did not run on the isolate; `status` says why |
+
+`<segment>_reasons` is comma-separated, e.g. `stop_codons,coverage`:
+
+| Value | Meaning |
+|-------|---------|
+| `coverage` | Called bases cover less than `--consensus_coverage_pass_pct` (default 90) percent of the reference |
+| `not_aligned` | Nextclade could not align the segment |
+| `frameshift` | Nextclade's frameshift QC is `mediocre` or `bad` |
+| `stop_codons` | Nextclade's stop-codon QC is `bad` |
+| `not_in_consensus` | Goes with `MISSING` |
 
 ## Nextcloud transfer
 
@@ -414,6 +501,7 @@ run directory after its marker is written will not be noticed.
 | `pre_analysis.py` | Run summary to sample sheet |
 | `analysis.py` | Prepare, build and run each pipeline's `nextflow run` command |
 | `post_analysis.py` | Collect fluscan tables, write the status CSV, start the VCF group merge and file collections |
+| `notification.py` | Run-complete email through the MCMS notification API; HTML template in `templates/` |
 | `parsers.py` | CSV helpers |
 | `submodules/vcf_group_merge.py` | VCF groups |
 | `submodules/collect_files.py` | File collections |
@@ -425,4 +513,5 @@ PYTHONPATH=. python -m pytest tests
 bash tests/test_sync_nextcloud_batches.sh
 ```
 
-The end-to-end VCF group tests are skipped when `bcftools` is not on `PATH`.
+The end-to-end VCF group tests are skipped when `bcftools` is not on `PATH`, and
+the notification tests when `requests` or `jinja2` is not installed.
