@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+from pathlib import Path
 
 from auto_fluscan import analysis
 
@@ -21,7 +22,7 @@ DEFAULTS = {
     "scan_interval_seconds": 3600,
     "analyze_runs_in_reverse_order": True,
     "delete_work_dir": True,
-    "summary_globs": [                       # relative to fluscan-nf's outdir; copied to the summary dir keeping that path
+    "summary_globs": [                       # relative to fluscan-nf's outdir; a string keeps that path, {"glob", "dest"} sets it
         "aggregate/consensus_qc_summary.tsv",
         "aggregate/paftools_qc_summary.tsv",
         "aggregate/nextclade_qc_summary.tsv",
@@ -31,6 +32,10 @@ DEFAULTS = {
         "*_fluscan-nf_nextflow_report.html",
         "*/nextclade/*_final.vcf",
         "*/watchlist/*/*_watchlist_hits.tsv",
+        "*/genoflu/*_genoflu.tsv",
+        "*/flumut/*_flumut_mutations.tsv",
+        "*/db_selection/*_db_selection*.tsv",
+        "*/qc/*_coverage_qc.tsv",
     ],
 }
 
@@ -53,6 +58,12 @@ COLLECT_FILES_REQUIRED_KEYS = ("input", "output")
 NOTIFICATION_REQUIRED_KEYS = ("recipient_email_addresses", "auth_url", "email_url", "client_id", "client_secret", "sender_email")
 
 
+def summary_dest(dest, rel_path):
+    """Return ``dest`` with ``{name}``, ``{path}`` and ``{0}``, ``{1}``, ... filled from ``rel_path``."""
+    parts = Path(rel_path).parts
+    return dest.format(*parts, name=parts[-1], path=rel_path)
+
+
 def load_config(config_path: str) -> dict:
     """
     Load the JSON config from ``config_path``, apply defaults, validate required
@@ -72,7 +83,9 @@ def load_config(config_path: str) -> dict:
         ``submodule_params.collect_files`` is not a list of objects, or one has an
         unknown key, a ``format`` other than ``csv`` or ``tsv``, an ``input`` that is
         neither a string nor a non-empty list of strings, an input or output not
-        ending in ``.csv`` or ``.tsv``, or an output another collection shares.
+        ending in ``.csv`` or ``.tsv``, or an output another collection shares; or a
+        ``summary_globs`` entry is neither a string nor a ``glob``/``dest`` object, or its
+        ``dest`` has an unknown placeholder, is absolute or contains ``..``.
     """
     with open(config_path, 'r') as f:
         config = json.load(f)
@@ -167,6 +180,19 @@ def load_config(config_path: str) -> dict:
         outputs = [os.path.abspath(c['output']) for c in collections]
         if len(set(outputs)) != len(outputs):
             raise ValueError(f"submodule_params.collect_files outputs must be unique: {outputs}")
+
+    for entry in config['summary_globs']:
+        if isinstance(entry, str):
+            continue
+        if not (isinstance(entry, dict) and set(entry) == {'glob', 'dest'} and all(isinstance(v, str) for v in entry.values())):
+            raise ValueError(f"summary_globs entries must be a glob or an object with glob and dest: {entry!r}")
+        # A glob's matches have its depth, so rendering it against itself checks the placeholders.
+        try:
+            dest = summary_dest(entry['dest'], entry['glob'])
+        except (IndexError, KeyError, ValueError) as e:
+            raise ValueError(f"summary_globs dest has an unknown placeholder: {entry!r}") from e
+        if os.path.isabs(dest) or '..' in Path(dest).parts:
+            raise ValueError(f"summary_globs dest must stay inside the run's summary folder: {entry!r}")
 
     for key in ('name', 'analysis_output_dir', 'summary_output_dir'):
         values = [workflow[key] for workflow in config['workflows']]

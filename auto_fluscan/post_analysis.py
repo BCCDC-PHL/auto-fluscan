@@ -14,10 +14,11 @@ import shutil
 import traceback
 
 from auto_fluscan import parsers
+from auto_fluscan.config import summary_dest
 from auto_fluscan.submodules import collect_files as collect_files_module
 
-# Where collect_results puts fluscan's Nextclade VCFs, under each workflow's summary_output_dir.
-SUMMARY_VCF_GLOB = os.path.join("*", "*", "nextclade", "*_nc_final.vcf")
+# fluscan's Nextclade VCFs at any depth in a run's summary folder, under each workflow's summary_output_dir.
+SUMMARY_VCF_GLOB = os.path.join("*", "**", "*_nc_final.vcf")
 # Status CSV column order for the per-segment Nextclade QC columns.
 SEGMENTS = ("PB2", "PB1", "PA", "HA", "NP", "NA", "M", "NS")
 
@@ -29,7 +30,7 @@ def status_csv_path(config, run_id):
 def collect_results(config, run, isolates, dry_run=False, only_missing=False):
     """
     Copy a finished run's outputs matching ``summary_globs`` into ``summary_output_dir/<run_id>/``,
-    keeping their relative paths, and write ``<run_id>_fluscan_status.csv``, one row per consensus FASTA.
+    at their relative path or the entry's ``dest``, and write ``<run_id>_fluscan_status.csv``, one row per consensus FASTA.
     With ``only_missing``, outputs already in the summary dir are left alone.
     Deletes the Nextflow work dir, when ``delete_work_dir`` is set, once the
     status CSV exists.
@@ -45,17 +46,23 @@ def collect_results(config, run, isolates, dry_run=False, only_missing=False):
     os.makedirs(summary_dir, exist_ok=True)
     status_csv = status_csv_path(config, run_id)
 
-    sources = set()
+    sources = {}  # summary path: source path, both relative
     if any(i['status'] == 'queued' for i in isolates):
-        for pattern in config['summary_globs']:
-            matches = glob.glob(os.path.join(output_dir, pattern))
+        for entry in config['summary_globs']:
+            pattern, dest = (entry, "{path}") if isinstance(entry, str) else (entry['glob'], entry['dest'])
+            matches = sorted(glob.glob(os.path.join(output_dir, pattern)))
             if not matches:
                 logging.warning(json.dumps({"event_type": "collect_glob_no_match", "run_id": run_id, "pattern": pattern}))
-            sources.update(os.path.relpath(path, output_dir) for path in matches)
+            for path in matches:
+                rel_path = os.path.relpath(path, output_dir)
+                dest_rel = summary_dest(dest, rel_path)
+                if sources.setdefault(dest_rel, rel_path) != rel_path:
+                    logging.error(json.dumps({"event_type": "collect_dest_collision", "run_id": run_id, "dest_path": dest_rel,
+                                              "kept": sources[dest_rel], "skipped": rel_path}))
 
     # Each output stands alone, so one failure must not cost the others.
-    for rel_path in sorted(sources):
-        dest_path = os.path.join(summary_dir, rel_path)
+    for dest_rel, rel_path in sorted(sources.items()):
+        dest_path = os.path.join(summary_dir, dest_rel)
         if only_missing and os.path.exists(dest_path):
             continue
         try:

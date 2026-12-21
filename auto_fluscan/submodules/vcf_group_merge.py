@@ -124,7 +124,7 @@ def index_vcfs(vcf_globs):
     """
     index = {}
     passed_over = []
-    for match in sorted({match for pattern in vcf_globs for match in glob(pattern)}):
+    for match in sorted({match for pattern in vcf_globs for match in glob(pattern, recursive=True)}):
         path = Path(os.path.abspath(match))
         fields = path.name.split("__")
         segment = fields[-1].split("_")[0]
