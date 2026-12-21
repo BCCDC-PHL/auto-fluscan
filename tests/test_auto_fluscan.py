@@ -112,8 +112,8 @@ def test_samplesheet_and_status(tmp_path):
 
     post_analysis.collect_results(config, run, isolates)
     summary_dir = os.path.join(config["summary_output_dir"], RUN_ID)
-    for rel_path in ("aggregate/sample_ids.csv", "aggregate/db_selection.tsv", "aggregate/nextclade_qc_summary.tsv", "S1/nextclade/S1__ref__H5N1__HA_nextclade_final.vcf",
-                     "S1/watchlist/nai/S1_HA_nai_nc_watchlist_hits.tsv", "S1/watchlist/nai/S1_HA_nai_pf_watchlist_hits.tsv"):
+    for rel_path in ("sample_ids.csv", "db_selection.tsv", "nextclade_qc_summary.tsv", "nextclade/S1__ref__H5N1__HA_nextclade_final.vcf",
+                     "watchlist_hits/S1_HA_nai_nc_watchlist_hits.tsv", "watchlist_hits/S1_HA_nai_pf_watchlist_hits.tsv"):
         assert os.path.exists(os.path.join(summary_dir, rel_path))
     assert not os.path.exists(os.path.join(summary_dir, "S1/paftools/S1__ref__H5N1__HA_paftools_final.vcf"))
     status = parsers.read_csv(os.path.join(summary_dir, f"{RUN_ID}_fluscan_status.csv"))
@@ -175,11 +175,11 @@ def test_failed_collection_is_filled_in_later(tmp_path, monkeypatch):
     assert not os.path.isdir(run["work_dir"])
 
     # Outputs already on disk are left alone.
-    with open(os.path.join(summary_dir, "aggregate", "sample_ids.csv"), "w") as f:
+    with open(os.path.join(summary_dir, "sample_ids.csv"), "w") as f:
         f.write("kept\n")
     os.remove(status_csv)
     core.collect_missing_results(config)
-    assert open(os.path.join(summary_dir, "aggregate", "sample_ids.csv")).read() == "kept\n"
+    assert open(os.path.join(summary_dir, "sample_ids.csv")).read() == "kept\n"
     assert os.path.exists(status_csv)
 
 

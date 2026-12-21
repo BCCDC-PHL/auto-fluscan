@@ -61,7 +61,7 @@ Copy `config-template.json` and edit the paths.
 | `analysis_work_dir` | Nextflow work directories |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
 | `notification` | Optional; see [Notification emails](#notification-emails) |
-| `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. A string keeps the match's relative path; an object `{"glob": ..., "dest": ...}` sets it (see [Summary layout](#summary-layout)). Defaults to the aggregate QC tables, `sample_ids.csv`, `db_selection.tsv`, `genoflu_summary.tsv`, the Nextflow report, nextclade final VCFs, all watchlist hit TSVs, and per-sample genoflu, flumut mutations, db_selection and per-segment coverage QC TSVs (see `config-template.json`) |
+| `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. A string keeps the match's relative path; an object `{"glob": ..., "dest": ...}` sets it. The defaults give a flat layout; see [Summary layout](#summary-layout) |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
 | `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<name>`, keeping images off `/tmp` |
@@ -200,7 +200,7 @@ latest. Older files are ignored. A line list needs `FastQID` and `subtype`, plus
 - FastQIDs are unique across programs, and every program draws on the same VCFs.
 
 The VCFs are every workflow's `<summary_output_dir>/<run_id>/**/*_nc_final.vcf`, at any depth,
-which the default `summary_globs` entry `*/nextclade/*_final.vcf` collects. A cleaned
+which the default `summary_globs` entry for `*/nextclade/*_final.vcf` collects into `nextclade/`. A cleaned
 ID matches a VCF whose name starts `<ID>__`. When two files share a sample, segment
 and reference, such as a sample analysed in two runs, the newest by mtime is used and
 the others are logged as `vcf_duplicates_passed_over`. Copying an old run's files
@@ -360,9 +360,9 @@ python -m auto_fluscan.submodules.collect_files -c config.json
 
 ```json
 "collect_files": [
-    {"input": "/path/to/fluscan/*/summary/*/*/flumut/*_flumut_markers.tsv",
-     "output": "/path/to/collected/flumut_markers.tsv"},
-    {"input": "/path/to/fluscan/*/summary/*/aggregate/genoflu_summary.tsv",
+    {"input": "/path/to/fluscan/*/summary/*/flumut/*_flumut_mutations.tsv",
+     "output": "/path/to/collected/flumut_mutations.tsv"},
+    {"input": "/path/to/fluscan/*/summary/*/genoflu_summary.tsv",
      "output": "/path/to/collected/genoflu_summary.tsv"},
     {"input": ["/path/to/run1_lineage.csv", "/path/to/run2_lineage.csv"],
      "output": "/path/to/collected/lineage.csv", "format": "csv"}
@@ -397,11 +397,24 @@ Per workflow:
 <summary_output_dir>/<run_id>/<path>                                # summary_globs matches, at their path under fluscan-nf's outdir or their dest
 ```
 
-The summary folder holds the fluscan-nf files matching `summary_globs`, at the same
-relative path (for example `aggregate/sample_ids.csv`,
-`<sample_id>/nextclade/<sample_id>_..._final.vcf`,
-`<sample_id>/watchlist/<list>/<sample_id>_..._watchlist_hits.tsv`,
-`<sample_id>/qc/<sample_id>_<segment>_coverage_qc.tsv`), plus `<run_id>_fluscan_status.csv`:
+The summary folder holds the fluscan-nf files matching `summary_globs`, at each entry's
+`dest`, plus `<run_id>_fluscan_status.csv`. The defaults give one flat folder per run:
+
+```
+<summary_output_dir>/<run_id>/
+├── <run_id>_fluscan_status.csv
+├── <run_id>_fluscan-nf_nextflow_report.html
+├── consensus_qc_summary.tsv  paftools_qc_summary.tsv  nextclade_qc_summary.tsv
+├── sample_ids.csv  db_selection.tsv  genoflu_summary.tsv      # from aggregate/
+├── nextclade/<sample_id>__..._final.vcf
+├── watchlist_hits/<sample_id>_<segment>_<list>_<branch>_watchlist_hits.tsv
+├── genoflu/<sample_id>_genoflu.tsv
+├── flumut/<sample_id>_flumut_mutations.tsv
+├── db_selection/<sample_id>_db_selection.tsv, <sample_id>_db_selection_blastn.tsv
+└── qc/<sample_id>_<segment>_coverage_qc.tsv
+```
+
+The status CSV has these columns:
 
 | Column | Meaning |
 |--------|---------|
@@ -416,13 +429,14 @@ relative path (for example `aggregate/sample_ids.csv`,
 
 ### Summary layout
 
-A `summary_globs` entry can be an object that sets where its matches go in the run's
-summary folder, leaving fluscan-nf's own layout unchanged:
+A `summary_globs` entry is either a glob string, whose matches keep their path under
+fluscan-nf's outdir, or an object that sets where its matches go in the run's summary
+folder, leaving fluscan-nf's own layout unchanged:
 
 ```json
 "summary_globs": [
-    "aggregate/sample_ids.csv",
-    {"glob": "*/genoflu/*_genoflu.tsv", "dest": "{name}"},
+    {"glob": "aggregate/sample_ids.csv", "dest": "{name}"},
+    {"glob": "*/watchlist/*/*_watchlist_hits.tsv", "dest": "watchlist_hits/{name}"},
     {"glob": "*/qc/*_coverage_qc.tsv", "dest": "{0}/{name}"}
 ]
 ```
@@ -430,15 +444,17 @@ summary folder, leaving fluscan-nf's own layout unchanged:
 `dest` is a path relative to `<summary_output_dir>/<run_id>/`. Its placeholders come
 from the match's path under fluscan-nf's outdir: `{name}` is the file name, `{path}` the
 whole relative path (what a plain string uses), and `{0}`, `{1}`, ... its components, so
-`{0}` is the sample folder for per-sample files. Above, every sample's genoflu TSV lands
-flat in the run folder, and coverage QC TSVs sit in the sample folder without `qc/`.
+`{0}` is the sample folder for per-sample files. Above, `sample_ids.csv` lands at the top
+of the run folder, every sample's watchlist hits share one `watchlist_hits/` folder, and
+coverage QC TSVs sit in a per-sample folder without `qc/`. File names start with the
+sample ID, so dropping the sample folder keeps them unique.
 
 - `load_config` rejects a `dest` with an unknown placeholder, an absolute path or `..`.
 - When two matches map to one path, the first (in `summary_globs` order, then sorted)
   is copied and the other is logged as `collect_dest_collision`.
 - The VCF group merge finds `*_nc_final.vcf` at any depth, and takes the sample from the
   file name, so moving the VCFs does not change it.
-- `collect_files` inputs that glob summary paths, such as `*/summary/*/*/flumut/...` in
+- `collect_files` inputs that glob summary paths, such as `*/summary/*/flumut/...` in
   `config-template.json`, must follow the `dest` chosen here.
 
 ### Status values
