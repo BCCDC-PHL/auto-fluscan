@@ -183,6 +183,23 @@ def test_failed_collection_is_filled_in_later(tmp_path, monkeypatch):
     assert os.path.exists(status_csv)
 
 
+def test_summary_dest(tmp_path, caplog):
+    config = {**_config(tmp_path), "delete_work_dir": False, "summary_globs": [
+        {"glob": "*/genoflu/*_genoflu.tsv", "dest": "{name}"},
+        {"glob": "*/qc/*_coverage_qc.tsv", "dest": "{0}/coverage.tsv"}]}
+    run = {"run_id": RUN_ID, "output_dir": str(tmp_path / "out"), "work_dir": str(tmp_path / "work")}
+    for rel_path in ("S1/genoflu/S1_genoflu.tsv", "S2/genoflu/S2_genoflu.tsv", "S1/qc/S1_HA_coverage_qc.tsv", "S1/qc/S1_NA_coverage_qc.tsv"):
+        os.makedirs(os.path.dirname(os.path.join(run["output_dir"], rel_path)), exist_ok=True)
+        with open(os.path.join(run["output_dir"], rel_path), "w") as f:
+            f.write(rel_path)
+    post_analysis.collect_results(config, run, [{"status": "queued"}])
+    summary_dir = os.path.join(config["summary_output_dir"], RUN_ID)
+    assert sorted(os.listdir(summary_dir))[:3] == ["S1", "S1_genoflu.tsv", "S2_genoflu.tsv"]
+    assert open(os.path.join(summary_dir, "S1", "coverage.tsv")).read() == "S1/qc/S1_HA_coverage_qc.tsv"
+    collision = next(json.loads(r.message) for r in caplog.records if "collect_dest_collision" in r.message)
+    assert collision["skipped"] == "S1/qc/S1_NA_coverage_qc.tsv"
+
+
 def test_failed_run_is_not_retried(tmp_path, caplog):
     config = _config(tmp_path)
     _summary_folder(tmp_path)
@@ -310,6 +327,15 @@ def test_config_rejects_shared_output_dirs(tmp_path):
     config_path.write_text(json.dumps({**config, "workflows": config["workflows"] + [second]}))
     with pytest.raises(ValueError, match="summary_output_dir"):
         config_module.load_config(str(config_path))
+
+
+def test_config_rejects_bad_summary_dest(tmp_path):
+    config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS}
+    config_path = tmp_path / "config.json"
+    for dest in ("../{name}", "{5}", "{sample}"):
+        config_path.write_text(json.dumps({**config, "summary_globs": [{"glob": "*/genoflu/*.tsv", "dest": dest}]}))
+        with pytest.raises(ValueError, match="summary_globs"):
+            config_module.load_config(str(config_path))
 
 
 def test_config_requires_db_dir(tmp_path):

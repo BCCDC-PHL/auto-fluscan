@@ -162,6 +162,14 @@ def test_index_vcfs(tmp_path, caplog):
         assert _event(caplog, "vcf_duplicates_passed_over")["paths"] == [str(older)]
 
 
+def test_index_vcfs_any_depth(tmp_path):
+    nested = _vcf(tmp_path, "S1", "HA", [1])
+    flat = tmp_path / "run1" / "S2__refHA__H1N1__HA_nc_final.vcf"
+    flat.write_text(nested.read_text())
+    index = vgm.index_vcfs([str(tmp_path / post_analysis.SUMMARY_VCF_GLOB)])
+    assert index == {"S1": {("HA", "refHA"): nested}, "S2": {("HA", "refHA"): flat}}
+
+
 def test_pool_lines():
     lines = [
         "##fileformat=VCFv4.2",

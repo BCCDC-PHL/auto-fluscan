@@ -61,7 +61,7 @@ Copy `config-template.json` and edit the paths.
 | `analysis_work_dir` | Nextflow work directories |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
 | `notification` | Optional; see [Notification emails](#notification-emails) |
-| `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. Each copy keeps its relative path. Defaults to the aggregate QC tables, `sample_ids.csv`, `db_selection.tsv`, `genoflu_summary.tsv`, the Nextflow report, nextclade final VCFs, all watchlist hit TSVs, and per-sample genoflu, flumut mutations, db_selection and per-segment coverage QC TSVs (see `config-template.json`) |
+| `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. A string keeps the match's relative path; an object `{"glob": ..., "dest": ...}` sets it (see [Summary layout](#summary-layout)). Defaults to the aggregate QC tables, `sample_ids.csv`, `db_selection.tsv`, `genoflu_summary.tsv`, the Nextflow report, nextclade final VCFs, all watchlist hit TSVs, and per-sample genoflu, flumut mutations, db_selection and per-segment coverage QC TSVs (see `config-template.json`) |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
 | `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<name>`, keeping images off `/tmp` |
@@ -199,7 +199,7 @@ latest. Older files are ignored. A line list needs `FastQID` and `subtype`, plus
   `line_list_read` log's `excluded_subtypes`.
 - FastQIDs are unique across programs, and every program draws on the same VCFs.
 
-The VCFs are every workflow's `<summary_output_dir>/<run_id>/<sample_id>/nextclade/*_nc_final.vcf`,
+The VCFs are every workflow's `<summary_output_dir>/<run_id>/**/*_nc_final.vcf`, at any depth,
 which the default `summary_globs` entry `*/nextclade/*_final.vcf` collects. A cleaned
 ID matches a VCF whose name starts `<ID>__`. When two files share a sample, segment
 and reference, such as a sample analysed in two runs, the newest by mtime is used and
@@ -394,7 +394,7 @@ Per workflow:
 <analysis_output_dir>/<run_id>/<repo>-<minor>-output/                 # pipeline --outdir, e.g. fluscan-nf-1.2-output
 <analysis_output_dir>/<run_id>/<repo>-<minor>-output/analysis_complete.json   # pipeline finished; fluscan-nf's enables the collection pass
 <analysis_work_dir>/work-<run_id>_fluscan_<timestamp>/<repo>/         # nextflow -work-dir, shared by all workflows
-<summary_output_dir>/<run_id>/<path>                                # summary_globs matches, at their path under fluscan-nf's outdir
+<summary_output_dir>/<run_id>/<path>                                # summary_globs matches, at their path under fluscan-nf's outdir or their dest
 ```
 
 The summary folder holds the fluscan-nf files matching `summary_globs`, at the same
@@ -413,6 +413,33 @@ relative path (for example `aggregate/sample_ids.csv`,
 | `status` | The isolate's outcome in auto-fluscan; see [`status`](#status) |
 | `paftools_vcfs`, `nextclade_vcfs` | Final VCFs per branch, out of 8 segments |
 | `<segment>_status`, `<segment>_reasons`, `<segment>_coverage_pct` | Nextclade QC for each segment, in the order PB2, PB1, PA, HA, NP, NA, M, NS, copied from fluscan-nf's `aggregate/nextclade_qc_summary.tsv`; see [segment QC](#segment-qc). `coverage_pct` is the percentage of the reference covered by called (non-N) bases: `NA` when the segment did not align, blank when it is `MISSING` or Nextclade did not run on the isolate |
+
+### Summary layout
+
+A `summary_globs` entry can be an object that sets where its matches go in the run's
+summary folder, leaving fluscan-nf's own layout unchanged:
+
+```json
+"summary_globs": [
+    "aggregate/sample_ids.csv",
+    {"glob": "*/genoflu/*_genoflu.tsv", "dest": "{name}"},
+    {"glob": "*/qc/*_coverage_qc.tsv", "dest": "{0}/{name}"}
+]
+```
+
+`dest` is a path relative to `<summary_output_dir>/<run_id>/`. Its placeholders come
+from the match's path under fluscan-nf's outdir: `{name}` is the file name, `{path}` the
+whole relative path (what a plain string uses), and `{0}`, `{1}`, ... its components, so
+`{0}` is the sample folder for per-sample files. Above, every sample's genoflu TSV lands
+flat in the run folder, and coverage QC TSVs sit in the sample folder without `qc/`.
+
+- `load_config` rejects a `dest` with an unknown placeholder, an absolute path or `..`.
+- When two matches map to one path, the first (in `summary_globs` order, then sorted)
+  is copied and the other is logged as `collect_dest_collision`.
+- The VCF group merge finds `*_nc_final.vcf` at any depth, and takes the sample from the
+  file name, so moving the VCFs does not change it.
+- `collect_files` inputs that glob summary paths, such as `*/summary/*/*/flumut/...` in
+  `config-template.json`, must follow the `dest` chosen here.
 
 ### Status values
 
