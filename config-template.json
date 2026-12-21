@@ -36,19 +36,19 @@
         "send_notification_emails": false
     },
     "summary_globs": [
-        "aggregate/consensus_qc_summary.tsv",
-        "aggregate/paftools_qc_summary.tsv",
-        "aggregate/nextclade_qc_summary.tsv",
-        "aggregate/sample_ids.csv",
-        "aggregate/db_selection.tsv",
-        "aggregate/genoflu_summary.tsv",
+        {"glob": "aggregate/consensus_qc_summary.tsv", "dest": "{name}"},
+        {"glob": "aggregate/paftools_qc_summary.tsv", "dest": "{name}"},
+        {"glob": "aggregate/nextclade_qc_summary.tsv", "dest": "{name}"},
+        {"glob": "aggregate/sample_ids.csv", "dest": "{name}"},
+        {"glob": "aggregate/db_selection.tsv", "dest": "{name}"},
+        {"glob": "aggregate/genoflu_summary.tsv", "dest": "{name}"},
         "*_fluscan-nf_nextflow_report.html",
-        "*/nextclade/*_final.vcf",
-        "*/watchlist/*/*_watchlist_hits.tsv",
-        "*/genoflu/*_genoflu.tsv",
-        "*/flumut/*_flumut_mutations.tsv",
-        "*/db_selection/*_db_selection*.tsv",
-        "*/qc/*_coverage_qc.tsv"
+        {"glob": "*/nextclade/*_final.vcf", "dest": "nextclade/{name}"},
+        {"glob": "*/watchlist/*/*_watchlist_hits.tsv", "dest": "watchlist_hits/{name}"},
+        {"glob": "*/genoflu/*_genoflu.tsv", "dest": "genoflu/{name}"},
+        {"glob": "*/flumut/*_flumut_mutations.tsv", "dest": "flumut/{name}"},
+        {"glob": "*/db_selection/*_db_selection*.tsv", "dest": "db_selection/{name}"},
+        {"glob": "*/qc/*_coverage_qc.tsv", "dest": "qc/{name}"}
     ],
     "nextflow_path": "/path/to/nextflow",
     "nextflow_config_path": "/path/to/nextflow/configs",
@@ -91,11 +91,11 @@
         },
         "collect_files": [
             {
-                "input": "/path/to/fluscan/*/summary/*/*/flumut/*_flumut_markers.tsv",
-                "output": "/path/to/collected/flumut_markers.tsv"
+                "input": "/path/to/fluscan/*/summary/*/flumut/*_flumut_mutations.tsv",
+                "output": "/path/to/collected/flumut_mutations.tsv"
             },
             {
-                "input": "/path/to/fluscan/*/summary/*/aggregate/genoflu_summary.tsv",
+                "input": "/path/to/fluscan/*/summary/*/genoflu_summary.tsv",
                 "output": "/path/to/collected/genoflu_summary.tsv"
             }
         ]
