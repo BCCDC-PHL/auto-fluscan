@@ -61,7 +61,7 @@ Copy `config-template.json` and edit the paths.
 | `analysis_work_dir` | Nextflow work directories |
 | `delete_work_dir` | Remove the Nextflow work directory after a run |
 | `notification` | Optional; see [Notification emails](#notification-emails) |
-| `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. Each copy keeps its relative path. Defaults to the aggregate QC tables, `sample_ids.csv`, `db_selection.tsv`, `genoflu_summary.tsv`, the Nextflow report, nextclade final VCFs and all watchlist hit TSVs (see `config-template.json`) |
+| `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. Each copy keeps its relative path. Defaults to the aggregate QC tables, `sample_ids.csv`, `db_selection.tsv`, `genoflu_summary.tsv`, the Nextflow report, nextclade final VCFs, all watchlist hit TSVs, and per-sample genoflu, flumut mutations, db_selection and per-segment coverage QC TSVs (see `config-template.json`) |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
 | `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<name>`, keeping images off `/tmp` |
@@ -400,7 +400,8 @@ Per workflow:
 The summary folder holds the fluscan-nf files matching `summary_globs`, at the same
 relative path (for example `aggregate/sample_ids.csv`,
 `<sample_id>/nextclade/<sample_id>_..._final.vcf`,
-`<sample_id>/watchlist/<list>/<sample_id>_..._watchlist_hits.tsv`), plus `<run_id>_fluscan_status.csv`:
+`<sample_id>/watchlist/<list>/<sample_id>_..._watchlist_hits.tsv`,
+`<sample_id>/qc/<sample_id>_<segment>_coverage_qc.tsv`), plus `<run_id>_fluscan_status.csv`:
 
 | Column | Meaning |
 |--------|---------|

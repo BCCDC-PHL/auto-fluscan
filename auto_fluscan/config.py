@@ -31,6 +31,10 @@ DEFAULTS = {
         "*_fluscan-nf_nextflow_report.html",
         "*/nextclade/*_final.vcf",
         "*/watchlist/*/*_watchlist_hits.tsv",
+        "*/genoflu/*_genoflu.tsv",
+        "*/flumut/*_flumut_mutations.tsv",
+        "*/db_selection/*_db_selection*.tsv",
+        "*/qc/*_coverage_qc.tsv",
     ],
 }
 
