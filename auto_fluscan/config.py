@@ -54,6 +54,9 @@ VCF_GROUP_MERGE_KEYS = ("root", "programs")
 GROUPING_OPTION_KEYS = ("match", "include_other")
 FOLDER_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 COLLECT_FILES_REQUIRED_KEYS = ("input", "output")
+VCF_TO_GVF_KEYS = ("pipeline_dir", "samplesheet_dir", "output_dir", "work_dir", "programs",
+                   "virus", "profile", "nextflow_version", "workflow_version")
+VCF_TO_GVF_GROUPING_FACTORS = ("epiweeks", "nextclade_subclade", "outbreak")
 # Required when notification.send_notification_emails is true; all but the first usually come from system_config_file.
 NOTIFICATION_REQUIRED_KEYS = ("recipient_email_addresses", "auth_url", "email_url", "client_id", "client_secret", "sender_email")
 
@@ -69,7 +72,7 @@ def load_config(config_path: str) -> dict:
     Load the JSON config from ``config_path``, apply defaults, validate required
     keys, and expand the excluded-runs list.
 
-    :raises KeyError: if a required top-level, workflow or enabled submodule key is missing,
+    :raises KeyError: if a required top-level, workflow or submodule key is missing,
         or a notification key when ``notification.send_notification_emails`` is true.
     :raises FileNotFoundError: if emails are on and ``notification.system_config_file`` is missing.
     :raises ValueError: if two workflows share a name or output dir, the pipelines
@@ -80,6 +83,8 @@ def load_config(config_path: str) -> dict:
         unknown key, options on ``epiweek``, a ``match`` that is not a non-empty map of
         folder-name labels other than ``other`` to valid regexes, or an ``include_other``
         that is not a bool or comes without ``match``; or
+        ``submodule_params.vcf_to_gvf`` is missing or has unknown keys, invalid grouping
+        factors or virus labels, or an output dir overlapping a workflow summary dir; or
         ``submodule_params.collect_files`` is not a list of objects, or one has an
         unknown key, a ``format`` other than ``csv`` or ``tsv``, an ``input`` that is
         neither a string nor a non-empty list of strings, an input or output not
@@ -96,11 +101,27 @@ def load_config(config_path: str) -> dict:
     missing = [key for key in REQUIRED_KEYS if key not in config]
     missing += [f"workflows[{i}].{key}" for i, workflow in enumerate(config.get('workflows', []))
                 for key in REQUIRED_WORKFLOW_KEYS if key not in workflow]
-    vcf_group_merge = config.get('submodule_params', {}).get('vcf_group_merge')
-    if vcf_group_merge is not None:
+    submodules = config.get('submodule_params', {})
+    if not isinstance(submodules, dict):
+        raise ValueError("submodule_params must be an object")
+    vcf_group_merge = submodules.get('vcf_group_merge')
+    if vcf_group_merge is None:
+        missing.append("submodule_params.vcf_group_merge")
+    else:
+        if not isinstance(vcf_group_merge, dict):
+            raise ValueError("submodule_params.vcf_group_merge must be an object")
         missing += [f"submodule_params.vcf_group_merge.{key}" for key in VCF_GROUP_MERGE_KEYS
                     if not vcf_group_merge.get(key)]
-    collections = config.get('submodule_params', {}).get('collect_files')
+    vcf_to_gvf = submodules.get('vcf_to_gvf')
+    if vcf_to_gvf is None:
+        missing.append("submodule_params.vcf_to_gvf")
+    else:
+        if not isinstance(vcf_to_gvf, dict):
+            raise ValueError("submodule_params.vcf_to_gvf must be an object")
+        missing += [f"submodule_params.vcf_to_gvf.{key}" for key in
+                    ("pipeline_dir", "samplesheet_dir", "output_dir", "work_dir", "programs", "virus")
+                    if not vcf_to_gvf.get(key)]
+    collections = submodules.get('collect_files')
     if collections is not None:
         if not (isinstance(collections, list) and all(isinstance(c, dict) for c in collections)):
             raise ValueError(f"submodule_params.collect_files must be a list of objects: {collections!r}")
@@ -181,6 +202,39 @@ def load_config(config_path: str) -> dict:
         if len(set(outputs)) != len(outputs):
             raise ValueError(f"submodule_params.collect_files outputs must be unique: {outputs}")
 
+    if vcf_to_gvf is not None:
+        unknown = sorted(set(vcf_to_gvf) - set(VCF_TO_GVF_KEYS))
+        if unknown:
+            raise ValueError(f"Unknown submodule_params.vcf_to_gvf keys: {unknown}")
+        for key in ("pipeline_dir", "samplesheet_dir", "output_dir", "work_dir"):
+            if not isinstance(vcf_to_gvf[key], str) or not vcf_to_gvf[key].strip():
+                raise ValueError(f"submodule_params.vcf_to_gvf.{key} must be a non-empty path")
+        for key in ("profile", "nextflow_version", "workflow_version"):
+            if key in vcf_to_gvf and not (isinstance(vcf_to_gvf[key], str) and vcf_to_gvf[key].strip()):
+                raise ValueError(f"submodule_params.vcf_to_gvf.{key} must be a non-empty string")
+        if not (isinstance(vcf_to_gvf["virus"], str) and FOLDER_NAME.fullmatch(vcf_to_gvf["virus"])):
+            raise ValueError("submodule_params.vcf_to_gvf.virus must be a folder-safe label")
+        if "workflow_version" in vcf_to_gvf and not FOLDER_NAME.fullmatch(vcf_to_gvf["workflow_version"]):
+            raise ValueError("submodule_params.vcf_to_gvf.workflow_version must be a folder-safe label")
+        programs = vcf_to_gvf["programs"]
+        if not (isinstance(programs, dict) and programs):
+            raise ValueError("submodule_params.vcf_to_gvf.programs must map programs to grouping factors")
+        for program, grouping_factors in programs.items():
+            if not isinstance(program, str) or not FOLDER_NAME.fullmatch(program):
+                raise ValueError(f"vcf_to_gvf program names must be folder names: {program!r}")
+            if not (isinstance(grouping_factors, list) and grouping_factors
+                    and all(isinstance(factor, str) for factor in grouping_factors)):
+                raise ValueError(f"vcf_to_gvf.programs.{program} must be a non-empty list of grouping factors")
+            if len(set(grouping_factors)) != len(grouping_factors) or any(
+                    factor not in VCF_TO_GVF_GROUPING_FACTORS for factor in grouping_factors):
+                raise ValueError(f"vcf_to_gvf.programs.{program} grouping factors must be unique values from "
+                                 f"{VCF_TO_GVF_GROUPING_FACTORS}: {grouping_factors!r}")
+        gvf_output_dir = os.path.abspath(vcf_to_gvf["output_dir"])
+        for workflow in config['workflows']:
+            summary_output_dir = os.path.abspath(workflow['summary_output_dir'])
+            common_dir = os.path.commonpath((gvf_output_dir, summary_output_dir))
+            if common_dir in (gvf_output_dir, summary_output_dir):
+                raise ValueError("submodule_params.vcf_to_gvf.output_dir must be separate from workflow summary_output_dir")
     for entry in config['summary_globs']:
         if isinstance(entry, str):
             continue

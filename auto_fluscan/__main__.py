@@ -45,8 +45,8 @@ def _load_config_or_none(config_path):
 def scan_once(config, dry_run=False):
     """
     Run one discovery + analysis cycle over every workflow, stopping at the first
-    failed fluscan run, then the optional VCF group merge and file collections
-    across all workflows.
+    failed fluscan run, then the VCF group merge, VCF-to-GVF workflows and file
+    collections across all workflows.
     """
     workflows = [{**config, **workflow} for workflow in config['workflows']]
     if not dry_run:
@@ -61,10 +61,18 @@ def scan_once(config, dry_run=False):
                     return
             except Exception:
                 logging.error(json.dumps({"event_type": "run_failed", "workflow": workflow['name'], "run_id": run['run_id'], "error": traceback.format_exc()}))
+    vcf_groups_ready = False
     try:
-        post_analysis.merge_vcf_groups(config, dry_run=dry_run)
+        vcf_groups_ready = post_analysis.merge_vcf_groups(config, dry_run=dry_run)
     except Exception:
         logging.error(json.dumps({"event_type": "vcf_group_merge_failed", "error": traceback.format_exc()}))
+    if vcf_groups_ready:
+        try:
+            post_analysis.run_vcf_to_gvf(config, dry_run=dry_run)
+        except Exception:
+            logging.error(json.dumps({"event_type": "vcf_to_gvf_failed", "error": traceback.format_exc()}))
+    else:
+        logging.warning(json.dumps({"event_type": "vcf_to_gvf_skipped", "reason": "vcf_group_merge_not_ready"}))
     post_analysis.collect_files(config, dry_run=dry_run)
 
 
