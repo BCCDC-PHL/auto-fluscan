@@ -6,4 +6,4 @@ sample sheet per run, runs fluscan-nf, which picks each isolate's reference
 bundle, and collects the results.
 """
 
-__version__ = "v1.3.1"
+__version__ = "v1.3.2"
