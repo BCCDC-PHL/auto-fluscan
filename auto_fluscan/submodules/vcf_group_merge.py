@@ -118,12 +118,13 @@ def index_vcfs(vcf_globs):
     """
     Return ``{sample: {(segment, ref): path}}`` for the ``<sample>__<ref>__<subtype>__<SEGMENT>_*.vcf``
     files matching any of ``vcf_globs``. Of several files for one sample, segment and
-    reference, the newest by mtime is kept and the others are logged.
+    reference, the newest by mtime is kept; the others are counted in one warning and
+    listed one per line at debug level.
 
     :raises ValueError: for a name with no canonical segment.
     """
     index = {}
-    passed_over = []
+    passed_over = 0
     for match in sorted({match for pattern in vcf_globs for match in glob(pattern, recursive=True)}):
         path = Path(os.path.abspath(match))
         fields = path.name.split("__")
@@ -134,10 +135,11 @@ def index_vcfs(vcf_globs):
         key = (segment, fields[1])
         if key in leaves:
             older, path = sorted((leaves[key], path), key=lambda p: p.stat().st_mtime)
-            passed_over.append(str(older))
+            passed_over += 1
+            logging.debug(json.dumps({"event_type": "vcf_duplicate_passed_over", "path": str(older), "kept": str(path)}))
         leaves[key] = path
     if passed_over:
-        logging.warning(json.dumps({"event_type": "vcf_duplicates_passed_over", "paths": sorted(passed_over)}))
+        logging.warning(json.dumps({"event_type": "vcf_duplicates_passed_over", "vcf_count": passed_over}))
     return index
 
 

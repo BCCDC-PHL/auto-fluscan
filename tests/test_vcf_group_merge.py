@@ -150,6 +150,7 @@ def test_group_samples_match(tmp_path, caplog):
 
 
 def test_index_vcfs(tmp_path, caplog):
+    caplog.set_level("DEBUG")
     first = _vcf(tmp_path / "a", "S1", "HA", [1])
     other_ref = _vcf(tmp_path / "a", "S1", "HA", [1], ref="refHA2")
     second = _vcf(tmp_path / "b", "S1", "HA", [1])
@@ -159,7 +160,9 @@ def test_index_vcfs(tmp_path, caplog):
         os.utime(newer, (2000, 2000))
         caplog.clear()
         assert vgm.index_vcfs(globs) == {"S1": {("HA", "refHA"): newer, ("HA", "refHA2"): other_ref}}
-        assert _event(caplog, "vcf_duplicates_passed_over")["paths"] == [str(older)]
+        assert _event(caplog, "vcf_duplicates_passed_over")["vcf_count"] == 1
+        duplicate = _event(caplog, "vcf_duplicate_passed_over")
+        assert (duplicate["path"], duplicate["kept"]) == (str(older), str(newer))
 
 
 def test_index_vcfs_any_depth(tmp_path):
