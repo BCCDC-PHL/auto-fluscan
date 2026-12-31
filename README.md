@@ -30,8 +30,8 @@ converts those groups to GVF for VIRUS-MVP with
 [file collections](#file-collections) concatenate CSV or TSV files, such as
 per-sample flumut tables, into one file each.
 
-It uses the same structured-JSON logging as auto-nfflu, and needs pandas, epiweeks and
-bcftools. `conda env create -f environment.yml`, run from a checkout, installs
+It uses the same structured-JSON logging as auto-nfflu, and needs pandas, epiweeks,
+requests, jinja2 and bcftools. `conda env create -f environment.yml`, run from a checkout, installs
 these, auto-fluscan itself and [pyslurm](https://github.com/jpalmer37/pyslurm). It needs fluscan-nf v1.2.0 or later, which
 selects bundles from `--db_dir`, lists unanalysed samples in `aggregate/sample_ids.csv`
 and runs GenoFLU.
@@ -159,9 +159,8 @@ of the main config. Its keys are merged into `notification`:
 ```
 
 With emails on, config loading fails if `system_config_file` is missing or any
-of these keys or `recipient_email_addresses` is empty. Emails need the
-`notification` extra (`requests`, `jinja2`). Each email's HTML is also written
-to `<analysis_output_dir>/<run_id>/<run_id>_notification_email.html`, before
+of these keys or `recipient_email_addresses` is empty. Each email's HTML is also
+written to `<analysis_output_dir>/<run_id>/<run_id>_notification_email.html`, before
 sending, so a failed send can still be inspected. Send failures are logged as
 `email_authentication_failed`, `email_send_failed` or
 `send_notification_email_failed` and do not stop the scan; the email is not
@@ -606,5 +605,4 @@ PYTHONPATH=. python -m pytest tests
 bash tests/test_sync_nextcloud_batches.sh
 ```
 
-The end-to-end VCF group tests are skipped when `bcftools` is not on `PATH`, and
-the notification tests when `requests` or `jinja2` is not installed.
+The end-to-end VCF group tests are skipped when `bcftools` is not on `PATH`.

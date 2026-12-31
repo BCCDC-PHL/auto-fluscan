@@ -11,10 +11,7 @@ authors = [
 description = "Automated Influenza A mutation analysis using the fluscan-nf pipeline"
 urls = {Homepage = "https://github.com/BCCDC-PHL/auto-fluscan"}
 keywords = []
-dependencies = ["epiweeks", "pandas"]
-
-[project.optional-dependencies]
-notification = ["requests", "jinja2"]
+dependencies = ["epiweeks", "jinja2", "pandas", "requests"]
 
 [project.scripts]
 auto-fluscan = "auto_fluscan.__main__:main"
