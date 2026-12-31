@@ -140,7 +140,8 @@ def prep_environment(config, pipeline, run):
 
 def run_pipeline(config, pipeline, run, dry_run=False):
     """
-    Run one pipeline from ``config['pipelines']`` for one run.
+    Run one pipeline. ``run`` is a sequencing run for ``config['pipelines']`` entries, or a
+    program and grouping for vcftogvf.
 
     :return: True on success (or dry-run), False on failure.
     """

@@ -1,9 +1,10 @@
 """
 VCF to GVF: convert the VCF group merge's pooled VCFs to GVF for VIRUS-MVP with vcftogvf.
 
-Each program and grouping in ``vcf_group_merge.programs`` is one Nextflow run, named
-``<program>_<grouping>``, over every pooled VCF the merge has on disk for it. A run whose
-inputs have not changed is skipped, and the GVFs of groups the merge removed are deleted.
+Each program and grouping in ``vcf_group_merge.programs`` is one Nextflow launch, not one per
+sequencing run. It is named ``<program>_<grouping>`` and covers every pooled VCF the merge has
+on disk for it. A launch whose inputs have not changed is skipped, and the GVFs of groups the
+merge removed are deleted.
 """
 
 import argparse
@@ -77,13 +78,13 @@ def _fingerprint(params, rows):
     return digest.hexdigest()
 
 
-def _convert_grouping(config, name, rows, dry_run):
-    """Bring the GVFs of the run called ``name`` in line with ``rows``."""
+def _convert_grouping(config, program_grouping, rows, dry_run):
+    """Bring the GVFs of ``program_grouping`` (``<program>_<grouping>``) in line with ``rows``."""
     params = config["submodule_params"]["vcf_to_gvf"]
     # The runner puts a pipeline's output in <analysis_output_dir>/<run_id>/.
     config = {**config, "analysis_output_dir": params["output_dir"]}
-    run_dir = os.path.abspath(os.path.join(params["output_dir"], name))
-    output_dir = Path(analysis.pipeline_output_dir(config, name, params))
+    grouping_dir = os.path.abspath(os.path.join(params["output_dir"], program_grouping))
+    output_dir = Path(analysis.pipeline_output_dir(config, program_grouping, params))
     marker = output_dir / core.COMPLETION_MARKER_FILENAME
     samples = {row["sample"] for row in rows}
 
@@ -92,7 +93,7 @@ def _convert_grouping(config, name, rows, dry_run):
     if not rows:
         if not dry_run:
             marker.unlink(missing_ok=True)
-        logging.info(json.dumps({"event_type": "vcf_to_gvf_skipped", "run_id": name, "reason": "no_groups"}))
+        logging.info(json.dumps({"event_type": "vcf_to_gvf_skipped", "run_id": program_grouping, "reason": "no_groups"}))
         return
 
     def missing_gvfs():
@@ -101,7 +102,7 @@ def _convert_grouping(config, name, rows, dry_run):
 
     fingerprint = _fingerprint(params, rows)
     if marker.exists() and json.loads(marker.read_text())["input_fingerprint"] == fingerprint and not missing_gvfs():
-        logging.info(json.dumps({"event_type": "vcf_to_gvf_skipped", "run_id": name, "reason": "inputs_unchanged"}))
+        logging.info(json.dumps({"event_type": "vcf_to_gvf_skipped", "run_id": program_grouping, "reason": "inputs_unchanged"}))
         return
 
     # Without it Nextflow would run every task on this host.
@@ -109,21 +110,22 @@ def _convert_grouping(config, name, rows, dry_run):
     if not os.path.isfile(cluster_config):
         raise FileNotFoundError(f"Nextflow config not found: {cluster_config}")
 
-    run = {
-        "run_id": name,
-        "run_dir": run_dir,
-        "samplesheet_path": os.path.join(run_dir, "samplesheets", f"{name}.csv"),
+    # run_pipeline's `run` argument. Here run_id is a program and grouping, not a sequencing run.
+    launch = {
+        "run_id": program_grouping,
+        "run_dir": grouping_dir,
+        "samplesheet_path": os.path.join(grouping_dir, "samplesheets", f"{program_grouping}.csv"),
         # The same folder every time, so -resume converts only the groups that changed.
-        "work_dir": os.path.abspath(os.path.join(config["analysis_work_dir"], f"work-{name}_vcftogvf")),
+        "work_dir": os.path.abspath(os.path.join(config["analysis_work_dir"], f"work-{program_grouping}_vcftogvf")),
     }
     if not dry_run:
-        os.makedirs(os.path.dirname(run["samplesheet_path"]), exist_ok=True)
-        parsers.write_csv(rows, run["samplesheet_path"])
+        os.makedirs(os.path.dirname(launch["samplesheet_path"]), exist_ok=True)
+        parsers.write_csv(rows, launch["samplesheet_path"])
     # The runner logs a failure; with no marker, the next pass tries again.
-    if not analysis.run_pipeline(config, params, run, dry_run=dry_run) or dry_run:
+    if not analysis.run_pipeline(config, params, launch, dry_run=dry_run) or dry_run:
         return
     if missing := missing_gvfs():
-        logging.error(json.dumps({"event_type": "gvf_missing", "run_id": name, "samples": missing}))
+        logging.error(json.dumps({"event_type": "gvf_missing", "run_id": program_grouping, "samples": missing}))
         return
     marker.write_text(json.dumps({"input_fingerprint": fingerprint, "gvf_count": len(rows)}, indent=2) + "\n")
 
@@ -141,11 +143,11 @@ def convert_groups(config, dry_run=False):
             logging.warning(json.dumps({"event_type": "vcf_to_gvf_inputs_not_found", "program": program, "outputs_dir": str(outputs_dir)}))
             continue
         for grouping in dict.fromkeys(clean_name(name) for names in subtypes.values() for name in names):
-            name = f"{program}_{grouping}"
+            program_grouping = f"{program}_{grouping}"
             try:
-                _convert_grouping(config, name, samplesheet_rows(outputs_dir, grouping), dry_run)
+                _convert_grouping(config, program_grouping, samplesheet_rows(outputs_dir, grouping), dry_run)
             except Exception:
-                logging.error(json.dumps({"event_type": "vcf_to_gvf_failed", "run_id": name, "error": traceback.format_exc()}))
+                logging.error(json.dumps({"event_type": "vcf_to_gvf_failed", "run_id": program_grouping, "error": traceback.format_exc()}))
 
 
 def main():
