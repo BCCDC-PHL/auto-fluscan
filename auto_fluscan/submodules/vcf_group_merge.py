@@ -120,11 +120,16 @@ def index_vcfs(vcf_globs):
     files matching any of ``vcf_globs``. Of several files for one sample, segment and
     reference, the newest by mtime is kept and the others are logged.
 
+    Superseded runs, in an ``archive`` folder directly under a glob's fixed part, are left out.
+
     :raises ValueError: for a name with no canonical segment.
     """
+    archives = tuple(os.path.join(pattern.split("*")[0], "archive", "") for pattern in vcf_globs)
     index = {}
     passed_over = []
     for match in sorted({match for pattern in vcf_globs for match in glob(pattern, recursive=True)}):
+        if match.startswith(archives):
+            continue
         path = Path(os.path.abspath(match))
         fields = path.name.split("__")
         segment = fields[-1].split("_")[0]

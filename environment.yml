@@ -5,7 +5,7 @@ channels:
 dependencies:
   - python>=3.11
   - pip
-  # submodules.vcf_group_merge only
+  # VCF groups
   - bcftools=1.23.1
   - epiweeks=2.4.0
   - pandas=3.0.1

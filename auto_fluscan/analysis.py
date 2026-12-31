@@ -1,5 +1,6 @@
 """
-Analysis phase: run each pipeline in ``config['pipelines']`` for one run.
+Analysis phase: run each pipeline in ``config['pipelines']`` for one run, and
+vcftogvf for ``submodules.vcf_to_gvf``.
 
 Each entry is prepared by its ``PREPARE_BY_SHORT_NAME`` function, which adds
 the run's inputs and ``outdir`` to its parameters. fluscan-nf gets ``--db_dir``
@@ -37,9 +38,19 @@ def prepare_fluscan(config, pipeline, run, output_dir):
     return {**pipeline, 'parameters': {**parameters, **pipeline.get('parameters', {})}}
 
 
-# Every entry in config['pipelines'] needs a prepare function here; load_config rejects others.
+def prepare_vcftogvf(config, pipeline, run, output_dir):
+    """Return a copy of the ``vcf_to_gvf`` entry with its sample sheet, genome configs and outdir added."""
+    return {**pipeline, 'resume': True, 'parameters': {
+        'input': run['samplesheet_path'],
+        'genome_config_dir': os.path.abspath(os.path.join(pipeline['virus_mvp_config_dir'], 'viruses')),
+        'outdir': output_dir,
+    }}
+
+
+# Every pipeline needs a prepare function here; load_config rejects others.
 PREPARE_BY_SHORT_NAME = {
     'fluscan-nf': prepare_fluscan,
+    'vcftogvf': prepare_vcftogvf,
 }
 
 
@@ -88,6 +99,8 @@ def build_pipeline_command(config, pipeline, run):
         '-profile', profile,
         '-work-dir', _work_dir(run, pipeline),
     ]
+    if pipeline.get('resume'):
+        command.append('-resume')
 
     for flag, value in pipeline['parameters'].items():
         if value is None:
