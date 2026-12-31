@@ -203,8 +203,9 @@ The VCFs are every workflow's `<summary_output_dir>/<run_id>/**/*_nc_final.vcf`,
 which the default `summary_globs` entry for `*/nextclade/*_final.vcf` collects into `nextclade/`. A cleaned
 ID matches a VCF whose name starts `<ID>__`. When two files share a sample, segment
 and reference, such as a sample analysed in two runs, the newest by mtime is used and
-the others are logged as `vcf_duplicates_passed_over`. Copying an old run's files
-again gives them a new mtime, so they can win.
+the others are counted in a `vcf_duplicates_passed_over` warning. `--log-level debug`
+adds a `vcf_duplicate_passed_over` line for each one, with its path and the path kept.
+Copying an old run's files again gives them a new mtime, so they can win.
 
 Only Nextclade (consensus) VCFs are merged. Pooling counts a sample without the
 variant as one reference observation, which would be wrong for read-based VCFs.
