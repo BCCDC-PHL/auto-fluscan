@@ -65,6 +65,7 @@ Copy `config-template.json` and edit the paths.
 | `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. A string keeps the match's relative path; an object `{"glob": ..., "dest": ...}` sets it. The defaults give a flat layout; see [Summary layout](#summary-layout) |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
+| `mamba_always_yes` | Exports `MAMBA_ALWAYS_YES=true`, so mamba creates a pipeline's environment without asking to confirm. Default `true` |
 | `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<name>`, keeping images off `/tmp` |
 | `nextflow_config_path` | Folder of cluster configs: `<repo>_nextflow.config` here (e.g. `fluscan-nf_nextflow.config`) is copied into that pipeline's launch dir as `nextflow.config`. `vcftogvf_nextflow.config` is required |
 | `pipeline_base_dir` | Optional: local `<base>/<name>/<version>` checkout. If omitted, the pipeline runs remotely with `-r <version>` |

@@ -22,6 +22,7 @@ DEFAULTS = {
     "scan_interval_seconds": 3600,
     "analyze_runs_in_reverse_order": True,
     "delete_work_dir": True,
+    "mamba_always_yes": True,
     "summary_globs": [                       # relative to fluscan-nf's outdir; a string keeps that path, {"glob", "dest"} sets it
         {"glob": "aggregate/consensus_qc_summary.tsv", "dest": "{name}"},
         {"glob": "aggregate/paftools_qc_summary.tsv", "dest": "{name}"},

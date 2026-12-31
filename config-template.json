@@ -54,6 +54,7 @@
     "nextflow_config_path": "/path/to/nextflow/configs",
     "singularity_cache_base_dir": "/path/to/singularity/cache",
     "conda_cache_dir": "/path/to/conda/cache",
+    "mamba_always_yes": true,
     "pipeline_base_dir": "/path/to/pipeline/base/dir",
     "pipelines": [
         {
