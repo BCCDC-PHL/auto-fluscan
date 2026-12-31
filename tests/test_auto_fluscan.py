@@ -89,7 +89,7 @@ def test_samplesheet_and_status(tmp_path):
     assert command[-1] == "--merge_flumut_mutations"
 
     env = analysis.prep_environment(config, fluscan, run)
-    assert env["NXF_SINGULARITY_CACHEDIR"] == str(tmp_path / "singularity" / "BCCDC-PHL" / "fluscan-nf")
+    assert env["NXF_SINGULARITY_CACHEDIR"] == env["NXF_APPTAINER_CACHEDIR"] == str(tmp_path / "singularity" / "BCCDC-PHL" / "fluscan-nf")
     assert env["NXF_CONDA_CACHEDIR"] == config["conda_cache_dir"] and env["NXF_VER"] == "24.10.6"
     assert analysis.prep_environment({**config, "mamba_always_yes": True}, fluscan, run)["MAMBA_ALWAYS_YES"] == "true"
 

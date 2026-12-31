@@ -66,7 +66,7 @@ Copy `config-template.json` and edit the paths.
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
 | `mamba_always_yes` | Exports `MAMBA_ALWAYS_YES=true`, so mamba creates a pipeline's environment without asking to confirm. Default `true` |
-| `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<name>`, keeping images off `/tmp` |
+| `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` and `NXF_APPTAINER_CACHEDIR` are both `<this>/<name>`, so launches of a pipeline share its images |
 | `nextflow_config_path` | Folder of cluster configs: `<repo>_nextflow.config` here (e.g. `fluscan-nf_nextflow.config`) is copied into that pipeline's launch dir as `nextflow.config`. `vcftogvf_nextflow.config` is required |
 | `pipeline_base_dir` | Optional: local `<base>/<name>/<version>` checkout. If omitted, the pipeline runs remotely with `-r <version>` |
 | `pipelines` | Pipelines to run per run, in order, as in auto-nfflu. Must include `BCCDC-PHL/fluscan-nf` |

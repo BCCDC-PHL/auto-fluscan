@@ -131,6 +131,7 @@ def prep_environment(config, pipeline, run):
     environment = os.environ.copy()
     environment['NXF_VER'] = str(pipeline['nextflow_version'])
     environment['NXF_SINGULARITY_CACHEDIR'] = singularity_cache_dir
+    environment['NXF_APPTAINER_CACHEDIR'] = singularity_cache_dir
     environment['NXF_CONDA_CACHEDIR'] = str(config['conda_cache_dir'])
     if config.get('mamba_always_yes'):
         # mamba 2 ignores CONDA_ALWAYS_YES, and Nextflow does not pass it --yes.
