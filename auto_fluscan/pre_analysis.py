@@ -40,6 +40,6 @@ def write_samplesheet(config, run, dry_run=False):
         "run_id": run['run_id'],
         "samplesheet_path": run['samplesheet_path'],
         "isolate_count": len(isolates),
-        "queued": [row['ID'] for row in rows],
+        "queued_count": len(rows),
     }))
     return isolates
