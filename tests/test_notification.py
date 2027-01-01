@@ -1,11 +1,6 @@
 import json
 import os
 
-import pytest
-
-pytest.importorskip("requests")
-pytest.importorskip("jinja2")
-
 from auto_fluscan import analysis, core, notification, parsers
 
 from test_auto_fluscan import RUN_ID, _config, _summary_folder

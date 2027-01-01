@@ -18,7 +18,8 @@ def _write(path, text):
 def _config_file(tmp_path, collections):
     config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS}
     path = tmp_path / "config.json"
-    path.write_text(json.dumps({**config, "submodule_params": {"collect_files": collections}}))
+    config["submodule_params"]["collect_files"] = collections
+    path.write_text(json.dumps(config))
     return str(path)
 
 
@@ -83,10 +84,11 @@ def test_scan_runs_collections_past_a_failure(tmp_path, caplog):
     _write(tmp_path / "b.tsv", "Strain\nb\n")
     _write(tmp_path / "a.csv", "Strain\na\n")
     output = tmp_path / "collected" / "all.csv"
-    config = {**_config(tmp_path), "submodule_params": {"collect_files": [
+    config = _config(tmp_path)
+    config["submodule_params"]["collect_files"] = [
         {"input": str(tmp_path / "*.tsv"), "output": str(tmp_path / "out" / "mismatch.tsv")},
         {"input": str(tmp_path / "*.csv"), "output": str(output), "format": "csv"},
-    ]}}
+    ]
     (tmp_path / "nfflu_summary").mkdir()
     scan_once(config)
     assert "collect_files_failed" in caplog.text

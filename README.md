@@ -21,16 +21,17 @@ directory. For each sequencing run in a workflow it:
 4. Copies fluscan's run-level tables into a summary folder and writes a per-isolate
    status CSV.
 
-After every workflow, the optional [VCF groups](#vcf-groups) step merges
+After every workflow, the [VCF groups](#vcf-groups) step merges
 consensus VCFs across runs and workflows into line-list groups for each configured
 program, such as seasonal and avian, by subtype, then epiweek or another line-list
-column, one output per segment and reference. Then any configured
+column, one output per segment and reference. The [VCF to GVF](#vcf-to-gvf) step
+converts those groups to GVF for VIRUS-MVP with
+[vcftogvf](https://github.com/BCCDC-PHL/vcftogvf). Then any configured
 [file collections](#file-collections) concatenate CSV or TSV files, such as
 per-sample flumut tables, into one file each.
 
-The core uses the Python standard library only, and the same structured-JSON
-logging as auto-nfflu. The VCF groups step also needs pandas, epiweeks and
-bcftools. `conda env create -f environment.yml`, run from a checkout, installs
+It uses the same structured-JSON logging as auto-nfflu, and needs pandas, epiweeks,
+requests, jinja2 and bcftools. `conda env create -f environment.yml`, run from a checkout, installs
 these, auto-fluscan itself and [pyslurm](https://github.com/jpalmer37/pyslurm). It needs fluscan-nf v1.2.0 or later, which
 selects bundles from `--db_dir`, lists unanalysed samples in `aggregate/sample_ids.csv`
 and runs GenoFLU.
@@ -64,17 +65,22 @@ Copy `config-template.json` and edit the paths.
 | `summary_globs` | Glob patterns, relative to fluscan-nf's output directory, for the files copied to the summary folder. A string keeps the match's relative path; an object `{"glob": ..., "dest": ...}` sets it. The defaults give a flat layout; see [Summary layout](#summary-layout) |
 | `nextflow_path` | Path to the `nextflow` executable |
 | `conda_cache_dir` | Exported as `NXF_CONDA_CACHEDIR` |
-| `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` is `<this>/<name>`, keeping images off `/tmp` |
-| `nextflow_config_path` | Optional: `<repo>_nextflow.config` here (e.g. `fluscan-nf_nextflow.config`) is copied into that pipeline's launch dir as `nextflow.config` |
+| `mamba_always_yes` | Exports `MAMBA_ALWAYS_YES=true`, so mamba creates a pipeline's environment without asking to confirm. Default `true` |
+| `singularity_cache_base_dir` | `NXF_SINGULARITY_CACHEDIR` and `NXF_APPTAINER_CACHEDIR` are both `<this>/<name>`, so launches of a pipeline share its images |
+| `nextflow_config_path` | Folder of cluster configs: `<repo>_nextflow.config` here (e.g. `fluscan-nf_nextflow.config`) is copied into that pipeline's launch dir as `nextflow.config`. `vcftogvf_nextflow.config` is required |
 | `pipeline_base_dir` | Optional: local `<base>/<name>/<version>` checkout. If omitted, the pipeline runs remotely with `-r <version>` |
 | `pipelines` | Pipelines to run per run, in order, as in auto-nfflu. Must include `BCCDC-PHL/fluscan-nf` |
-| `pipelines[].name`, `version` | `<org>/<repo>` and release tag. The repo part must have a prepare function in `analysis.PREPARE_BY_SHORT_NAME` |
+| `pipelines[].name`, `version` | `<org>/<repo>` and release tag. The repo part must have a prepare function in `analysis.PREPARE_BY_SHORT_NAME`. vcftogvf is set in `submodule_params.vcf_to_gvf` instead |
 | `pipelines[].profile` | Nextflow `-profile`. Default `conda` |
 | `pipelines[].nextflow_version` | Exported as `NXF_VER` |
 | `pipelines[].parameters` | Passed through as `--flag value` (`null` gives a bare `--flag`), e.g. `merge_flumut_mutations`, `emit_no_mature_vcf` |
-| `submodule_params.vcf_group_merge` | Optional; its presence turns on [VCF groups](#vcf-groups). Both keys below are required |
+| `submodule_params.vcf_group_merge` | [VCF groups](#vcf-groups). Both keys below are required |
 | `submodule_params.vcf_group_merge.root` | Existing folder holding one `<program>/` folder per program |
 | `submodule_params.vcf_group_merge.programs` | Program name (its folder name) to `{subtype: [grouping, ...]}` or `{subtype: {grouping: options}}`. Each grouping is `epiweek` or a line-list column such as `Nextclade_subclade`. See [Subtypes and groupings](#subtypes-and-groupings) and [Matching values](#matching-values) |
+| `submodule_params.vcf_to_gvf` | [VCF to GVF](#vcf-to-gvf). The keys below are required, except `profile` |
+| `submodule_params.vcf_to_gvf.name`, `version`, `profile`, `nextflow_version` | As in `pipelines[]`; `name` is `BCCDC-PHL/vcftogvf` |
+| `submodule_params.vcf_to_gvf.virus_mvp_config_dir` | Checkout of [VIRUS-MVP-config](https://github.com/BCCDC-PHL/VIRUS-MVP-config). Its `viruses/` folder is passed as `--genome_config_dir` |
+| `submodule_params.vcf_to_gvf.output_dir` | Holds one `<program>_<grouping>/` folder per conversion |
 | `submodule_params.collect_files` | Optional list of [file collections](#file-collections), each with the keys below |
 | `submodule_params.collect_files[].input` | A glob (`**` allowed) or a list of paths. Each must end in `.csv` or `.tsv` |
 | `submodule_params.collect_files[].output` | The collected file, ending in `.csv` or `.tsv`. Unique across collections |
@@ -153,9 +159,8 @@ of the main config. Its keys are merged into `notification`:
 ```
 
 With emails on, config loading fails if `system_config_file` is missing or any
-of these keys or `recipient_email_addresses` is empty. Emails need the
-`notification` extra (`requests`, `jinja2`). Each email's HTML is also written
-to `<analysis_output_dir>/<run_id>/<run_id>_notification_email.html`, before
+of these keys or `recipient_email_addresses` is empty. Each email's HTML is also
+written to `<analysis_output_dir>/<run_id>/<run_id>_notification_email.html`, before
 sending, so a failed send can still be inspected. Send failures are logged as
 `email_authentication_failed`, `email_send_failed` or
 `send_notification_email_failed` and do not stop the scan; the email is not
@@ -163,9 +168,9 @@ retried.
 
 ## VCF groups
 
-`auto_fluscan.submodules.vcf_group_merge` runs once per scan, after every workflow,
-when `submodule_params.vcf_group_merge` is set. A scan that stops at a failed run
-skips it. It also runs by hand with the daemon's config:
+`auto_fluscan.submodules.vcf_group_merge` runs once per scan, after every workflow.
+A scan that stops at a failed run skips it. It also runs by hand with the daemon's
+config:
 
 ```
 python -m auto_fluscan.submodules.vcf_group_merge -c config.json
@@ -208,6 +213,8 @@ again gives them a new mtime, so they can win.
 
 Only Nextclade (consensus) VCFs are merged. Pooling counts a sample without the
 variant as one reference observation, which would be wrong for read-based VCFs.
+
+`<summary_output_dir>/archive/` is not read, so runs moved there leave their groups.
 
 ### Subtypes and groupings
 
@@ -348,10 +355,50 @@ The pooled VCF has one `FORMAT` column:
 - A sample carrying a deletion over an SNV's position still counts as reference
   at that SNV.
 
+## VCF to GVF
+
+`auto_fluscan.submodules.vcf_to_gvf` runs once per scan, after the VCF group merge, and
+converts the pooled VCFs of every program and grouping in `vcf_group_merge.programs`.
+Each program and grouping is one vcftogvf run. It also runs by hand, with `--dry-run` to
+log the commands only:
+
+```
+python -m auto_fluscan.submodules.vcf_to_gvf -c config.json
+```
+
+vcftogvf is launched like fluscan-nf, with `vcftogvf_nextflow.config` from
+`nextflow_config_path` copied into its launch folder, so its tasks go to the cluster
+that file names. The step refuses to run without the file.
+`assets/config/vcftogvf_nextflow.config` is an example for Slurm.
+
+```
+<output_dir>/<program>_<grouping>/samplesheets/<program>_<grouping>.csv
+<output_dir>/<program>_<grouping>/<program>_<grouping>_vcftogvf.nextflow.log
+<output_dir>/<program>_<grouping>/vcftogvf-<minor>-output/vcf2gvf/<label>_<subtype>_<segment>.gvf
+```
+
+For example, `seasonal_epiweek/vcftogvf-1.0-output/vcf2gvf/2026-epiweek44_H1N1_HA.gvf`.
+Labels in `outbreak_details` get an `outbreak_` prefix.
+
+- A conversion is skipped while its pooled VCFs, its settings and the
+  `genome_config.json` files are unchanged and every GVF exists. Otherwise it runs with
+  `-resume` from `<analysis_work_dir>/work-<program>_<grouping>_vcftogvf`, which is kept,
+  so only the groups that changed are converted.
+- The GVFs of a group the merge removed are deleted and logged as `gvf_removed`. Nothing
+  is deleted for a program with no pooled VCFs at all (`vcf_to_gvf_inputs_not_found`),
+  since that points to a missing disk.
+- A pooled VCF with no variants gets no GVF and is logged in `gvf_groups_without_variants`.
+- A failed conversion is logged and tried again next scan.
+- GVF names leave out the reference. A group with one segment on two references fails
+  with `Two references for <name>`, and that conversion's GVFs are left as they are. Move
+  the runs on the old reference to `archive/` when `db_dir` swaps a bundle.
+- Every reference needs a `genome_config.json` in VIRUS-MVP-config. vcftogvf stops the
+  whole conversion if one is missing.
+
 ## File collections
 
 Each entry in `submodule_params.collect_files` concatenates CSV or TSV files into one
-output with a single header. Collections run once per scan, after the VCF group merge,
+output with a single header. Collections run once per scan, after the VCF to GVF step,
 and are skipped when a scan stops at a failed run. They also run by hand:
 
 ```
@@ -548,6 +595,7 @@ run directory after its marker is written will not be noticed.
 | `notification.py` | Run-complete email through the MCMS notification API; HTML template in `templates/` |
 | `parsers.py` | CSV helpers |
 | `submodules/vcf_group_merge.py` | VCF groups |
+| `submodules/vcf_to_gvf.py` | VCF to GVF |
 | `submodules/collect_files.py` | File collections |
 
 ## Tests
@@ -557,5 +605,4 @@ PYTHONPATH=. python -m pytest tests
 bash tests/test_sync_nextcloud_batches.sh
 ```
 
-The end-to-end VCF group tests are skipped when `bcftools` is not on `PATH`, and
-the notification tests when `requests` or `jinja2` is not installed.
+The end-to-end VCF group tests are skipped when `bcftools` is not on `PATH`.

@@ -54,6 +54,7 @@
     "nextflow_config_path": "/path/to/nextflow/configs",
     "singularity_cache_base_dir": "/path/to/singularity/cache",
     "conda_cache_dir": "/path/to/conda/cache",
+    "mamba_always_yes": true,
     "pipeline_base_dir": "/path/to/pipeline/base/dir",
     "pipelines": [
         {
@@ -90,18 +91,12 @@
             }
         },
         "vcf_to_gvf": {
-            "pipeline_dir": "/path/to/BCCDC-PHL-vcftogvf",
-            "samplesheet_dir": "/path/to/vcftogvf/samplesheets",
-            "output_dir": "/path/to/vcftogvf/results",
-            "work_dir": "/path/to/vcftogvf/work",
+            "name": "BCCDC-PHL/vcftogvf",
+            "version": "v1.0.0",
             "profile": "conda",
             "nextflow_version": "24.10.6",
-            "workflow_version": "v1.0.0",
-            "virus": "influenza",
-            "programs": {
-                "seasonal": ["epiweeks", "nextclade_subclade"],
-                "avian": ["epiweeks"]
-            }
+            "virus_mvp_config_dir": "/path/to/VIRUS-MVP-config",
+            "output_dir": "/path/to/vcftogvf"
         },
         "collect_files": [
             {
