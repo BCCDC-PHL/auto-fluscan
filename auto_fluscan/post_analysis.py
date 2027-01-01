@@ -16,6 +16,7 @@ import traceback
 from auto_fluscan import parsers
 from auto_fluscan.config import summary_dest
 from auto_fluscan.submodules import collect_files as collect_files_module
+from auto_fluscan.submodules import vcf_group_merge
 
 # fluscan's Nextclade VCFs at any depth in a run's summary folder, under each workflow's summary_output_dir.
 SUMMARY_VCF_GLOB = os.path.join("*", "**", "*_nc_final.vcf")
@@ -84,24 +85,19 @@ def collect_results(config, run, isolates, dry_run=False, only_missing=False):
 
 def merge_vcf_groups(config, dry_run=False):
     """
-    Run the VCF group merge when ``submodule_params.vcf_group_merge`` is set, over every
-    workflow's summary VCFs.
+    Run the VCF group merge over every workflow's summary VCFs.
     """
-    params = config.get('submodule_params', {}).get('vcf_group_merge')
-    if not params:
-        return
+    params = config['submodule_params']['vcf_group_merge']
     vcf_globs = sorted({os.path.join(workflow['summary_output_dir'], SUMMARY_VCF_GLOB) for workflow in config['workflows']})
     if dry_run:
         logging.info(json.dumps({"event_type": "vcf_group_merge_planned", **params, "vcf_globs": vcf_globs}))
         return
-    # Imported here so pandas and epiweeks are needed only when the submodule is enabled.
-    from auto_fluscan.submodules import vcf_group_merge
     vcf_group_merge.merge_vcf_groups(**params, vcf_globs=vcf_globs)
 
 
 def collect_files(config, dry_run=False):
     """Run each collection in ``submodule_params.collect_files``; one failure does not stop the others."""
-    for collection in config.get('submodule_params', {}).get('collect_files', []):
+    for collection in config['submodule_params'].get('collect_files', []):
         if dry_run:
             logging.info(json.dumps({"event_type": "collect_files_planned", **collection}))
             continue

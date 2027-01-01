@@ -27,12 +27,18 @@ def _config(tmp_path):
         "analysis_work_dir": str(tmp_path / "work"),
         "delete_work_dir": True,
         "nextflow_path": "nextflow",
+        "nextflow_config_path": str(tmp_path / "nextflow_configs"),
         "conda_cache_dir": str(tmp_path / "conda"),
         "singularity_cache_base_dir": str(tmp_path / "singularity"),
         "summary_globs": config_module.DEFAULTS["summary_globs"],
         "pipelines": [{"name": "BCCDC-PHL/fluscan-nf", "version": "v1.1.0",
                        "nextflow_version": "24.10.6",
                        "parameters": {"merge_flumut_mutations": None}}],
+        "submodule_params": {
+            "vcf_group_merge": {"root": str(tmp_path / "vcf_groups"), "programs": {"seasonal": {"H1N1": ["epiweek"]}}},
+            "vcf_to_gvf": {"name": "BCCDC-PHL/vcftogvf", "version": "v1.0.0", "nextflow_version": "24.10.6",
+                           "virus_mvp_config_dir": str(tmp_path / "mvp_config"), "output_dir": str(tmp_path / "gvf")},
+        },
     }
 
 
@@ -83,8 +89,9 @@ def test_samplesheet_and_status(tmp_path):
     assert command[-1] == "--merge_flumut_mutations"
 
     env = analysis.prep_environment(config, fluscan, run)
-    assert env["NXF_SINGULARITY_CACHEDIR"] == str(tmp_path / "singularity" / "BCCDC-PHL" / "fluscan-nf")
+    assert env["NXF_SINGULARITY_CACHEDIR"] == env["NXF_APPTAINER_CACHEDIR"] == str(tmp_path / "singularity" / "BCCDC-PHL" / "fluscan-nf")
     assert env["NXF_CONDA_CACHEDIR"] == config["conda_cache_dir"] and env["NXF_VER"] == "24.10.6"
+    assert analysis.prep_environment({**config, "mamba_always_yes": True}, fluscan, run)["MAMBA_ALWAYS_YES"] == "true"
 
     # Fake fluscan output: S1 produced both branches, the H1N1 isolate nothing, and S3 had no bundle.
     aggregate = os.path.join(run["output_dir"], "aggregate")

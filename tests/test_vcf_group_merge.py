@@ -173,6 +173,14 @@ def test_index_vcfs_any_depth(tmp_path):
     assert index == {"S1": {("HA", "refHA"): nested}, "S2": {("HA", "refHA"): flat}}
 
 
+def test_index_vcfs_skips_archive(tmp_path):
+    # An archive folder above the summary folder does not count.
+    summary = tmp_path / "archive" / "summary"
+    live = _vcf(summary, "S1", "HA", [1])
+    _vcf(summary / "archive" / "2026-11-18", "S1", "HA", [1], ref="refHA2")
+    assert vgm.index_vcfs([str(summary / post_analysis.SUMMARY_VCF_GLOB)]) == {"S1": {("HA", "refHA"): live}}
+
+
 def test_pool_lines():
     lines = [
         "##fileformat=VCFv4.2",
@@ -497,7 +505,8 @@ def test_failed_merge_is_retried(tmp_path, groups, monkeypatch, caplog):
 def _config_file(tmp_path, vcf_group_merge):
     config = {key: value for key, value in _config(tmp_path).items() if key in config_module.REQUIRED_KEYS}
     path = tmp_path / "config.json"
-    path.write_text(json.dumps({**config, "submodule_params": {"vcf_group_merge": vcf_group_merge}}))
+    config["submodule_params"]["vcf_group_merge"] = vcf_group_merge
+    path.write_text(json.dumps(config))
     return str(path)
 
 
@@ -527,20 +536,16 @@ def test_post_analysis_derives_globs(tmp_path, monkeypatch):
     monkeypatch.setattr(vgm, "merge_vcf_groups", lambda **kwargs: calls.append(kwargs))
     config = _config(tmp_path)
     config["workflows"].append({**config["workflows"][0], "name": "nanopore", "summary_output_dir": str(tmp_path / "nano")})
-    params = {"root": "vcf_groups", "programs": {"seasonal": {"H1N1": ["epiweek"]}}}
 
     scan_once(config)
-    assert calls == []
-    scan_once({**config, "submodule_params": {"vcf_group_merge": params}})
-    assert calls == [{**params, "vcf_globs": sorted(str(tmp_path / d / post_analysis.SUMMARY_VCF_GLOB) for d in ("nano", "summary"))}]
+    assert calls == [{**config["submodule_params"]["vcf_group_merge"], "vcf_globs": sorted(str(tmp_path / d / post_analysis.SUMMARY_VCF_GLOB) for d in ("nano", "summary"))}]
 
 
 def test_dry_run_merges_nothing(tmp_path, monkeypatch, caplog):
     caplog.set_level("INFO")
     monkeypatch.setattr(vgm, "merge_vcf_groups", lambda **kwargs: pytest.fail("ran on a dry run"))
-    params = {"root": "vcf_groups", "programs": {"seasonal": {"H1N1": ["epiweek"]}}}
-    post_analysis.merge_vcf_groups({**_config(tmp_path), "submodule_params": {"vcf_group_merge": params}}, dry_run=True)
-    assert _event(caplog, "vcf_group_merge_planned")["programs"] == params["programs"]
+    post_analysis.merge_vcf_groups(_config(tmp_path), dry_run=True)
+    assert _event(caplog, "vcf_group_merge_planned")["programs"] == {"seasonal": {"H1N1": ["epiweek"]}}
 
 
 @needs_bcftools
@@ -550,7 +555,7 @@ def test_cli(tmp_path, groups):
         {"name": name, "nfflu_summary_dir": str(tmp_path / f"nfflu_{name}"),
          "analysis_output_dir": str(tmp_path / f"analysis_{name}"), "summary_output_dir": str(tmp_path / f"summary_{name}")}
         for name in ("a", "b")]
-    config["submodule_params"] = {"vcf_group_merge": {key: groups[key] for key in ("root", "programs")}}
+    config["submodule_params"]["vcf_group_merge"] = {key: groups[key] for key in ("root", "programs")}
     (tmp_path / "config.json").write_text(json.dumps(config))
     repo = Path(__file__).resolve().parents[1]
     subprocess.run([sys.executable, "-m", "auto_fluscan.submodules.vcf_group_merge", "-c", str(tmp_path / "config.json")],

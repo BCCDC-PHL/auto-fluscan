@@ -17,6 +17,7 @@ import re
 import traceback
 
 from auto_fluscan import analysis
+from auto_fluscan import notification
 from auto_fluscan import post_analysis
 from auto_fluscan import pre_analysis
 
@@ -179,8 +180,6 @@ def analyze_run(config, run, dry_run=False):
 
     if not dry_run and config.get('notification', {}).get('send_notification_emails'):
         try:
-            # Imported here so requests and jinja2 are needed only when emails are enabled.
-            from auto_fluscan import notification
             notification.send_notification_email(config, run_id)
         except Exception:
             logging.error(json.dumps({"event_type": "send_notification_email_failed", "run_id": run_id, "error": traceback.format_exc()}))

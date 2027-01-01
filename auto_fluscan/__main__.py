@@ -12,6 +12,7 @@ import traceback
 import auto_fluscan.config
 import auto_fluscan.core as core
 from auto_fluscan import post_analysis
+from auto_fluscan.submodules import vcf_to_gvf
 
 DEFAULT_SCAN_INTERVAL_SECONDS = 3600.0
 
@@ -45,8 +46,8 @@ def _load_config_or_none(config_path):
 def scan_once(config, dry_run=False):
     """
     Run one discovery + analysis cycle over every workflow, stopping at the first
-    failed fluscan run, then the optional VCF group merge and file collections
-    across all workflows.
+    failed fluscan run, then the VCF group merge, VCF-to-GVF conversion and file
+    collections across all workflows.
     """
     workflows = [{**config, **workflow} for workflow in config['workflows']]
     if not dry_run:
@@ -65,6 +66,8 @@ def scan_once(config, dry_run=False):
         post_analysis.merge_vcf_groups(config, dry_run=dry_run)
     except Exception:
         logging.error(json.dumps({"event_type": "vcf_group_merge_failed", "error": traceback.format_exc()}))
+    # The merge replaces each output whole, so what is on disk can be converted even after a failed merge.
+    vcf_to_gvf.convert_groups(config, dry_run=dry_run)
     post_analysis.collect_files(config, dry_run=dry_run)
 
 
